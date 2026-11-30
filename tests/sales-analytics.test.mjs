@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import salesConfig from "../config/catalog.sales.zh-CN.json" with { type: "json" };
 import { createAnalytics } from "../src/application/analytics.ts";
 
 function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gross_revenue: "305.00" }]) {
@@ -8,7 +9,7 @@ function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gros
     metrics: [{
       id: "gross_revenue", title: "销售总额", aliases: ["销售额", "销售总额"], definition: "明细数量乘单价",
       unit: "CNY", allowedGroupBy: ["product", "region", "order_date"], allowedFilters: ["region", "order_date"],
-      requiredFilters: [], accessTags: ["sales"],
+      requiredFilters: salesConfig.metrics.find(({ id }) => id === "gross_revenue").requiredFilters, accessTags: ["sales"],
     }],
     dimensions: [
       { id: "product", title: "商品", aliases: ["产品", "商品"], granularities: [] },
@@ -50,6 +51,49 @@ test("销售排名匹配区域别名，追问只替换区域并继续保留十�
   assert.equal(requests[0].state.region, "east");
   assert.deepEqual(requests[1].state, { ...requests[0].state, region: "south" });
   assert.deepEqual(requests[1].state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+});
+
+test("模型传空区域时保留用户明确指定的区域，只有用户要求取消才查所有区域", async () => {
+  const { app, requests } = setup();
+  const draft = { mode: "new", metric: "gross_revenue", time: { month: "last" }, region: null };
+  app.beginTurn("只查 east 的销售额");
+  assert.equal((await app.query(draft)).state?.region, "east");
+  app.beginTurn("改成全国");
+  assert.equal((await app.query({ mode: "followup" })).state?.region, undefined);
+  assert.deepEqual(requests.map(({ state }) => state.region), ["east", undefined]);
+});
+
+test("模型传空区域时也要澄清多个候选，并使用用户确认的区域", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("查上个月华东或华南的销售额");
+  const result = await app.query({ mode: "new", metric: "gross_revenue", time: { month: "last" }, region: null });
+  assert.equal(result.kind, "clarification");
+  assert.deepEqual(result.options.map(({ id }) => id), ["east", "south"]);
+  assert.equal(requests.length, 0);
+  app.beginTurn("2");
+  assert.equal((await app.query({ mode: "new", region: null })).state?.region, "south");
+});
+
+test("销售查询必须有日期，澄清后可继续，追问清空日期也不能查询全期", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("查询华东销售额");
+  assert.equal((await app.query({ mode: "new", metric: "gross_revenue" })).field, "time");
+  assert.equal(requests.length, 0);
+  app.beginTurn("2026-10");
+  assert.deepEqual((await app.query({ mode: "new" })).state?.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+  app.beginTurn("改查全期");
+  assert.equal((await app.query({ mode: "followup", time: null })).field, "time");
+  assert.equal(requests.length, 1);
+});
+
+test("销售时间跨度上限包含第 366 天", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("查销售额");
+  const draft = { mode: "new", metric: "gross_revenue" };
+  assert.equal((await app.query({ ...draft, time: { start: "2024-01-01", endExclusive: "2025-01-02" } })).field, "time");
+  assert.equal(requests.length, 0);
+  assert.equal((await app.query({ ...draft, time: { start: "2024-01-01", endExclusive: "2025-01-01" } })).kind, "result");
+  assert.equal(requests.length, 1);
 });
 
 test("销售区域汇总默认按区域 ID 升序，澄清前漏传排序也能稳定执行", async () => {

@@ -8,7 +8,7 @@
       "unit": "CNY",
       "allowedGroupBy": ["product", "region", "order_date"],
       "allowedFilters": ["region", "order_date"],
-      "requiredFilters": [],
+      "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     },
     {
@@ -18,7 +18,7 @@
       "unit": "CNY",
       "allowedGroupBy": ["product", "region", "order_date"],
       "allowedFilters": ["region", "order_date"],
-      "requiredFilters": [],
+      "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     }
   ],

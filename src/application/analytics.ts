@@ -90,6 +90,11 @@ function regionNames(value: DimensionValue) {
   return [value.id, value.label, ...value.aliases].map(normalize).filter(Boolean);
 }
 
+function mentionsRegion(question: string, value: DimensionValue) {
+  const words: string[] = question.match(/[a-z0-9_-]+/gu) ?? [];
+  return regionNames(value).some((name) => /^[a-z0-9_-]+$/u.test(name) ? words.includes(name) : question.includes(name));
+}
+
 function mentionsCustomer(text: string, customer: string) {
   const prompt = normalize(text);
   const candidate = normalize(customer);
@@ -237,18 +242,20 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     if (regions.length && time && Date.parse(time.endExclusive) - Date.parse(time.start) > maxSalesDays * 86400000) {
       throw new QueryError("INVALID_INPUT", "销售查询的时间范围最多 " + maxSalesDays + " 天。", "time");
     }
-    let region = patch.region === null ? undefined : base?.region;
-    if (patch.region !== null) {
-      const question = normalize(turn.originalQuestion ?? turn.text);
-      const mentioned = fromPlan || turn.confirmedRegion ? [] : regions.filter(({ label, aliases }) =>
-        [label, ...aliases].some((name) => question.includes(normalize(name)) && Boolean(normalize(name))));
-      const requested = patch.region ? regions.filter((value) => regionNames(value).includes(normalize(patch.region!))) : [];
+    const question = normalize(turn.originalQuestion ?? turn.text);
+    const clearRegion = !fromPlan && !turn.confirmedRegion
+      && /^(?:请|帮我)?(?:(?:改查|改成|改为|扩大到|查看|查询|只看|查|看)?(?:全国|全部(?:地区|区域)|所有(?:地区|区域))|(?:去掉|取消|清除)(?:区域|地区)(?:筛选|限制|条件)?)$/u.test(question);
+    let region = clearRegion ? undefined : base?.region;
+    if (!clearRegion) {
+      const mentioned = fromPlan || turn.confirmedRegion ? [] : regions.filter((value) => mentionsRegion(question, value));
+      const regionInput = turn.confirmedRegion ?? patch.region;
+      const requested = regionInput ? regions.filter((value) => regionNames(value).includes(normalize(regionInput))) : [];
       const candidates = mentioned.length ? mentioned : requested;
       if (candidates.length > 1) return { ...clarify("region", candidates), resolvedMetric: metric.id };
-      if (patch.region && !candidates.length) {
+      if (regionInput && !candidates.length) {
         throw new QueryError("INVALID_INPUT", "未找到该区域，请使用已开放的区域名称。", "region");
       }
-      if (patch.region && !fromPlan && !turn.resumed && !mentioned.length && !regionNames(candidates[0]).includes(question)) {
+      if (regionInput && !fromPlan && !turn.resumed && !turn.confirmedRegion && !mentioned.length) {
         throw new QueryError("INVALID_INPUT", "请根据用户提供的区域名称确定筛选。", "region");
       }
       region = candidates[0]?.id ?? region;
