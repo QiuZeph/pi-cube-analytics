@@ -29,6 +29,7 @@ services:
       CUBEJS_DB_NAME: analytics
       CUBEJS_DB_USER: analytics_reader
       CUBEJS_DB_PASS: ${PG_READER_PASSWORD:?Set PG_READER_PASSWORD in .env}
+      CUBEJS_DB_QUERY_TIMEOUT: "10"
       CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET in .env}
     ports:
       - "127.0.0.1:${CUBE_PORT:-4000}:4000"

@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import config from "../config/catalog.zh-CN.json" with { type: "json" };
 import { catalogSnapshotPath, readVerifiedCatalog } from "../src/infrastructure/cube/catalog.ts";
 import { createLocalCubeClient, type CubeQuery } from "../src/infrastructure/cube/client.ts";
+import { runPostgres } from "./verification/postgres.ts";
 
-const project = fileURLToPath(new URL("../", import.meta.url));
 const client = createLocalCubeClient();
 const catalog = await readVerifiedCatalog(catalogSnapshotPath, config, await client.meta());
 console.log("Catalog 快照校验通过，版本 " + catalog.version.slice(0, 12));
@@ -24,19 +22,6 @@ const measures = [grossMember, netMember];
 const dimensions = customer.groupMembers;
 const timezone = catalog.timezone;
 const checks: object[] = [];
-
-function runPostgres(sql: string, asReader = false) {
-  const args = ["compose", "--env-file", ".env", "-f", "deploy/compose.yaml", "exec", "-T", "postgres"];
-  if (asReader) {
-    args.push("sh", "-c",
-      'PGPASSWORD="$PG_READER_PASSWORD" exec psql -h 127.0.0.1 -U analytics_reader -d analytics -XqAt -v ON_ERROR_STOP=1');
-  } else {
-    args.push("psql", "-U", "analytics_admin", "-d", "analytics", "-XqAt", "-v", "ON_ERROR_STOP=1");
-  }
-  return execFileSync("docker", args, {
-    cwd: project, input: sql, encoding: "utf8", stdio: "pipe", windowsHide: true,
-  }).trim();
-}
 
 const normalizeCubeRows = (rows: Record<string, unknown>[], grouped: boolean) => {
   return rows.map((row) => ({

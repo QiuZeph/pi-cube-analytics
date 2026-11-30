@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { AnalyticsCatalog, Metric } from "../domain/analytics-catalog.ts";
-import { maxRows, normalize, QueryError, resolveRange, type QueryPatch, type QueryState, type RepairField } from "../domain/query-state.ts";
+import { maxRows, normalize, QueryAborted, QueryError, resolveRange, type QueryPatch, type QueryState, type RepairField, type ServerCancellation } from "../domain/query-state.ts";
 import type { AnalyticsData, AnalyticsTable, RequestOptions } from "./analytics-data.ts";
 import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate } from "./catalog-search.ts";
 
-type Field = "metric" | "customer" | "time" | "query";
+type Field = "metric" | "customer" | "time" | "granularity" | "query";
 type AskField = Exclude<Field, "query">;
 type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[] };
 type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
-type Cancelled = { kind: "cancelled"; message: string };
+type Cancelled = { kind: "cancelled"; message: string; requestId?: string; serverCancellation?: ServerCancellation };
 type Result = AnalyticsTable & {
   kind: "result";
   requestId: string;
@@ -37,7 +37,17 @@ type Turn = {
 type Dependencies = { catalog: AnalyticsCatalog; accessTags: readonly string[]; now: () => Date; data: AnalyticsData };
 
 const cancelled: Cancelled = { kind: "cancelled", message: "已取消本轮查询。" };
-const fieldNames = { metric: "指标口径", customer: "客户", time: "时间范围" };
+const fieldNames = { metric: "指标口径", customer: "客户", time: "时间范围", granularity: "时间粒度" };
+const granularityLabels: Record<string, string> = {
+  second: "秒", minute: "分钟", hour: "小时", day: "天", week: "周", month: "月", quarter: "季度", year: "年",
+};
+
+function cancelledResult(error: unknown): Cancelled {
+  if (error instanceof QueryAborted) {
+    return { ...cancelled, requestId: error.requestId, serverCancellation: error.serverCancellation };
+  }
+  return cancelled;
+}
 
 function clarify(field: AskField, options: Candidate[] = []): Clarification {
   const choices = options.map((candidate, index) => (index + 1) + ". " + candidate.label).join("\n");
@@ -164,8 +174,18 @@ export function createAnalytics({ catalog, accessTags, now, data }: Dependencies
     if (groupBy.some((id) => !metric.allowedGroupBy.includes(id))) {
       throw new QueryError("INVALID_INPUT", "groupBy 可用值：" + metric.allowedGroupBy.join("、"), "groupBy");
     }
-    if (groupBy.includes("order_date") && !timeDimension?.granularities.some((unit) => unit === granularity)) {
-      throw new QueryError("INVALID_INPUT", "按下单时间分组需选择粒度：" + timeDimension?.granularities.join("、"), "granularity");
+    if (groupBy.includes("order_date")) {
+      const allowed = timeDimension?.granularities ?? [];
+      if (!granularity && allowed.length) {
+        const choices = allowed.map((id) => {
+          const unit = granularityLabels[id] ?? id;
+          return { id, label: "按" + unit, aliases: [unit, ...(id === "day" ? ["日", "按日"] : [])] };
+        });
+        return { ...clarify("granularity", choices), resolvedMetric: metric.id };
+      }
+      if (!granularity || !allowed.includes(granularity)) {
+        throw new QueryError("INVALID_INPUT", "按下单时间分组需选择粒度：" + allowed.join("、"), "granularity");
+      }
     }
     const time = patch.time === null ? undefined
       : patch.time ? resolveRange(patch.time, now(), catalog.timezone) : base?.time;
@@ -283,7 +303,7 @@ export function createAnalytics({ catalog, accessTags, now, data }: Dependencies
         timezone: catalog.timezone,
       };
     } catch (error) {
-      if (signal.aborted || turn !== active) return cancelled;
+      if (signal.aborted || turn !== active) return cancelledResult(error);
       if (error instanceof QueryError && error.field && (active.resumed || active.verifyScope)) {
         active.resumed = draft;
         active.repairField = error.field;
@@ -332,7 +352,7 @@ export function createAnalytics({ catalog, accessTags, now, data }: Dependencies
           && [id, title, ...aliases].some((name) => normalize(name).includes(text)));
         return { kind: "candidates", ambiguous: candidates.length > 1, candidates: candidates.slice(0, 8) };
       } catch (error) {
-        return signal.aborted ? cancelled : asError(error, requestId);
+        return signal.aborted ? cancelledResult(error) : asError(error, requestId);
       }
     },
     ask: (patch: QueryPatch, field: AskField, signal?: AbortSignal) => run(patch, signal, field),

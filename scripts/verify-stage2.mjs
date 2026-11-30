@@ -4,6 +4,8 @@ import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { runPostgres, withOrdersLock } from "./verification/postgres.ts";
+import { queryStillBlocked, reconcileQuery, verifyStatementEnded, waitForBlockedQuery, withSameNameCustomers } from "./verification/stage2-postgres.mjs";
 
 const live = process.argv.includes("--live");
 const project = fileURLToPath(new URL("../", import.meta.url));
@@ -44,13 +46,17 @@ async function command(type, fields) {
 }
 
 const history = [];
-async function ask(message) {
+async function ask(message, { interrupt } = {}) {
   const id = send("prompt", { message });
   const calls = [];
   let problem;
   while (true) {
     const event = await next();
     if (event.type === "response" && event.id === id) assert.ok(event.success, event.error);
+    if (event.type === "tool_execution_start" && event.toolName === "cube_query" && interrupt) {
+      await interrupt();
+      interrupt = undefined;
+    }
     if (event.type === "tool_execution_end") {
       calls.push({ tool: event.toolName, result: event.result?.details, isError: event.isError, executed: event.durationMs !== undefined });
     }
@@ -62,26 +68,22 @@ async function ask(message) {
     }
     if (event.type === "agent_settled") break;
   }
-  if (problem) throw new Error("模型请求失败：" + String(problem).replace(/sk-[^\s"']+/g, "[redacted]"));
+  if (problem && !calls.some(({ result }) => result?.kind === "cancelled")) {
+    throw new Error("模型请求失败：" + String(problem).replace(/sk-[^\s"']+/g, "[redacted]"));
+  }
   history.push({ message, calls });
   console.log(message + " → " + calls.map(({ tool, result }) =>
     tool + "/" + (result?.kind === "error" ? result.code + "（" + result.message + "）" : result?.kind ?? "拦截")).join(", "));
   return calls;
 }
 
-function values(calls, expected, verify) {
+function values(calls, expected, scope, verify) {
   const result = calls.findLast(({ result }) => result?.kind === "result")?.result;
   assert.ok(result, "Pi 未返回工具查询结果");
   const amounts = result.rows.map((row) => row[result.columns.at(-1).key]).sort();
   assert.deepEqual(amounts, [...expected].sort());
   verify?.(result);
-}
-
-function customerAmounts(result, expected) {
-  const amount = result.columns.at(-1).key;
-  const rows = result.rows.map((row) => [String(row["customer.id"]), row["customer.name"], row[amount]])
-    .sort((left, right) => left[0].localeCompare(right[0]));
-  assert.deepEqual(rows, expected);
+  history.at(-1).postgres = reconcileQuery(result, scope);
 }
 
 const deadline = setTimeout(() => {
@@ -91,28 +93,24 @@ const deadline = setTimeout(() => {
   child.kill();
 }, live ? 180000 : 30000);
 try {
+  const net = { metric: "net_revenue", groupBy: ["customer"] };
+  const gross = { metric: "gross_revenue" };
+  const october = { start: "2026-10-01", endExclusive: "2026-11-01" };
   const { model } = await command("get_state");
   const first = await ask("每个客户的收入是多少");
   assert.ok(first.some(({ result }) => result?.kind === "clarification"), "系统应要求确认收入口径");
   assert.ok(!first.some(({ result }) => result?.kind === "result"), "待确认时不可查数");
   if (!live) assert.ok(first.some(({ tool, isError, executed }) => tool === "cube_query" && isError && !executed), "同批次查数应被拦截");
-  values(await ask("净收入"), ["170.00", "55.00"], (result) => {
-    assert.deepEqual(result.state.groupBy, ["customer"]);
-    customerAmounts(result, [["101", "张三", "170.00"], ["102", "李四", "55.00"]]);
-  });
-  values(await ask("只看张三"), ["170.00"], (result) => assert.equal(result.state.customer, "101"));
-  values(await ask("只看 2026 年 10 月"), ["90.00"], (result) => {
-    assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+  values(await ask("净收入"), ["170.00", "55.00"], net);
+  values(await ask("只看张三"), ["170.00"], { ...net, customer: "101" });
+  values(await ask("只看 2026 年 10 月"), ["90.00"], { ...net, customer: "101", time: october }, (result) => {
     assert.ok(result.query.filters.some(({ operator }) => operator === "beforeDate"));
   });
-  values(await ask("去掉客户筛选"), ["90.00", "55.00"], (result) => {
-    assert.equal(result.state.customer, undefined);
-    customerAmounts(result, [["101", "张三", "90.00"], ["102", "李四", "55.00"]]);
-  });
-  values(await ask("新问题，销售总额是多少"), ["240.00"], (result) => assert.equal(result.state.time, undefined));
+  values(await ask("去掉客户筛选"), ["90.00", "55.00"], { ...net, time: october });
+  values(await ask("新问题，销售总额是多少"), ["240.00"], gross);
   if (!live) {
     assert.ok((await ask("查一个不存在的指标")).some(({ result }) => result?.code === "UNKNOWN_METRIC"));
-    values(await ask("请重新查销售总额"), ["240.00"]);
+    values(await ask("请重新查销售总额"), ["240.00"], gross);
     const { sessionFile } = await command("get_state");
     const entries = (await readFile(sessionFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.ok(entries.some((entry) => entry.type === "custom" && entry.customType === "analytics-query-state"
@@ -121,16 +119,56 @@ try {
     const previous = messages.find(({ text }) => text === "只看张三");
     assert.ok(previous, "应能找到添加客户筛选前的分支位置");
     assert.equal((await command("fork", { entryId: previous.entryId })).cancelled, false);
-    values(await ask("按客户拆分"), ["170.00", "55.00"], (result) => {
-      assert.equal(result.state.time, undefined);
-      assert.equal(result.state.customer, undefined);
-    });
+    values(await ask("按客户拆分"), ["170.00", "55.00"], net);
     await command("new_session");
-    values(await ask("销售总额是多少"), ["240.00"]);
+    values(await ask("销售总额是多少"), ["240.00"], gross);
     await command("new_session");
     const reversed = await ask("每个客户的收入是多少，先确认口径");
     assert.ok(reversed.some(({ tool, isError, executed }) => tool === "cube_query" && isError && !executed));
     assert.ok(reversed.some(({ result }) => result?.kind === "clarification"));
+
+    await command("new_session");
+    await withSameNameCustomers(async (name, ids) => {
+      const calls = await ask("只查" + name + "的十月净收入");
+      const pending = calls.find(({ result }) => result?.kind === "clarification")?.result;
+      assert.equal(pending?.field, "customer");
+      assert.deepEqual(pending.options.map(({ id }) => id), ids);
+      assert.ok(!calls.some(({ result }) => result?.kind === "result"), "同名客户未选择时不可汇总金额");
+      values(await ask("2"), ["7.00"], { metric: net.metric, customer: ids[1], time: october });
+    });
+    assert.equal(runPostgres("SELECT count(*) FROM public.orders;", true), "3");
+
+    await command("new_session");
+    const grain = await ask("按下单时间查 2026 年 10 月净收入");
+    assert.ok(grain.some(({ result }) => result?.kind === "clarification" && result.field === "granularity"));
+    values(await ask("按月"), ["145.00"], { metric: net.metric, groupBy: ["order_date"], time: october, granularity: "month" });
+
+    await command("new_session");
+    const statementTimeout = runPostgres("SHOW statement_timeout;", true);
+    await withOrdersLock(async (lockPid) => {
+      let pid;
+      let abortAt;
+      const calls = await ask("验收取消查询，查 2001 年 1 月净收入", {
+        async interrupt() {
+          pid = await waitForBlockedQuery(lockPid);
+          abortAt = performance.now();
+          send("abort");
+        },
+      });
+      const stopped = calls.find(({ result }) => result?.kind === "cancelled")?.result;
+      assert.ok(pid && stopped?.requestId, "Pi 应报告本轮取消及请求号");
+      assert.equal(stopped.serverCancellation, "acknowledged", "Cube 应确认撤销队列请求");
+      assert.ok(!calls.some(({ result }) => result?.kind === "result"), "取消后不可输出查询结果");
+      const clientMs = Math.round(performance.now() - abortAt);
+      const activeAfterAck = queryStillBlocked(pid, lockPid);
+      await verifyStatementEnded(pid, lockPid);
+      history.at(-1).cancellation = {
+        requestId: stopped.requestId, serverCancellation: stopped.serverCancellation, clientMs,
+        postgresPid: pid, activeAfterAck, postgresEndedWhileLockHeld: true,
+        postgresEndedMs: Math.round(performance.now() - abortAt), statementTimeout,
+      };
+      console.log("已分别验收 Pi 停止等待、Cube 撤销和 PostgreSQL 语句结束");
+    });
   }
   const report = new URL(live ? "../.pi-local/stage2-live.json" : "../.pi-local/stage2-verification.json", import.meta.url);
   await mkdir(new URL("../.pi-local/", import.meta.url), { recursive: true });

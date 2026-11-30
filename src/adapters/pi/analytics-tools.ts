@@ -28,6 +28,17 @@ const queryFields = {
 type QueryOutcome = Awaited<ReturnType<Analytics["query"]>>;
 
 function renderOutcome(result: QueryOutcome) {
+  if (result.kind === "cancelled" && result.requestId) {
+    const receipt = {
+      acknowledged: "Cube 已确认撤销队列请求。",
+      not_found: "Cube 未找到仍在队列中的请求。",
+      unconfirmed: "未收到 Cube 的撤销确认。",
+    };
+    return [
+      result.message, "请求号 " + result.requestId,
+      ...(result.serverCancellation ? [receipt[result.serverCancellation]] : []),
+    ].join("\n");
+  }
   if (result.kind !== "result") return result.message;
   const element = (value: unknown) => value === null || value === undefined ? "—" : String(value).replace(/[\r\n|]/g, " ");
   const headers = result.columns.map(({ title }) => element(title)).join(" | ");
@@ -168,7 +179,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
     description: "按用户原问题提交完整查询草稿，程序确认歧义并生成可选项；等待用户下一条消息。",
     parameters: Type.Object({
       ...queryFields,
-      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time")]),
+      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time"), Type.Literal("granularity")]),
     }, { additionalProperties: false }),
     async execute(_id, { field, ...draft }, signal) {
       return finish(await analytics.ask(draft, field, signal));

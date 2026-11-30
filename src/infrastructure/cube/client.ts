@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { QueryError } from "../../domain/query-state.ts";
+import { QueryAborted, QueryError, type ServerCancellation } from "../../domain/query-state.ts";
 
 export type CubeQuery = {
   measures: string[];
@@ -23,6 +23,22 @@ export function createLocalCubeClient() {
   }
   const baseUrl = "http://127.0.0.1:" + port + "/cubejs-api/v1";
 
+  async function cancelOnServer(requestId: string, authorization: string): Promise<ServerCancellation> {
+    try {
+      // Use a separate deadline because the query's signal has already been aborted.
+      const res = await fetch(baseUrl + "/running-query/" + encodeURIComponent(requestId), {
+        method: "DELETE", headers: { Authorization: authorization }, signal: AbortSignal.timeout(1500),
+      });
+      const payload = await res.json();
+      if (!res.ok || !Array.isArray(payload?.result)) return "unconfirmed";
+      // A queue acknowledgement says nothing about the warehouse driver's active statement.
+      return payload.result.some((entry: { requestId?: string }) => entry?.requestId === requestId)
+        ? "acknowledged" : "not_found";
+    } catch {
+      return "unconfirmed";
+    }
+  }
+
   async function request(
     path: "/meta" | "/load",
     query?: CubeQuery,
@@ -33,41 +49,51 @@ export function createLocalCubeClient() {
     const payload = Buffer.from(JSON.stringify({ iat: now, exp: now + 300 })).toString("base64url");
     const unsigned = header + "." + payload;
     const signature = createHmac("sha256", secret!).update(unsigned).digest("base64url");
+    const authorization = unsigned + "." + signature;
     const timeout = AbortSignal.timeout(10000);
     const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     const requestId = options?.requestId ?? randomUUID();
     let transientFailures = 0;
-    while (true) {
-      let response: Response;
-      try {
-        response = await fetch(baseUrl + path, {
-          method: query ? "POST" : "GET",
-          headers: { Authorization: unsigned + "." + signature, "Content-Type": "application/json", "x-request-id": requestId },
-          body: query ? JSON.stringify({ query }) : undefined,
-          signal,
-        });
-      } catch (error) {
-        if (!(error instanceof TypeError) || signal.aborted || transientFailures++ >= 1) throw error;
-        await delay(350, undefined, { signal });
-        continue;
+    signal.throwIfAborted();
+    try {
+      while (true) {
+        let response: Response;
+        try {
+          response = await fetch(baseUrl + path, {
+            method: query ? "POST" : "GET",
+            headers: { Authorization: authorization, "Content-Type": "application/json", "x-request-id": requestId },
+            body: query ? JSON.stringify({ query }) : undefined,
+            signal,
+          });
+        } catch (error) {
+          if (!(error instanceof TypeError) || signal.aborted || transientFailures++ >= 1) throw error;
+          await delay(350, undefined, { signal });
+          continue;
+        }
+        if ([429, 502, 503, 504].includes(response.status) && transientFailures++ < 1) {
+          await response.body?.cancel();
+          await delay(350, undefined, { signal });
+          continue;
+        }
+        const result = await response.json().catch(() => null);
+        signal.throwIfAborted();
+        if (path === "/load" && result?.error === "Continue wait" && (response.ok || response.status === 400)) {
+          await delay(350, undefined, { signal });
+          continue;
+        }
+        if (response.status === 401 || response.status === 403) {
+          throw new QueryError("FORBIDDEN", "Cube 拒绝访问，请检查凭据和查询权限。");
+        }
+        if (!response.ok) throw new Error("Cube " + path + " 返回 HTTP " + response.status + "，请求 " + requestId);
+        if (!result || result.error) throw new Error("Cube " + path + " 返回错误，请求 " + requestId);
+        return result;
       }
-      if ([429, 502, 503, 504].includes(response.status) && transientFailures++ < 1) {
-        await response.body?.cancel();
-        await delay(350, undefined, { signal });
-        continue;
+    } catch (error) {
+      if (path === "/load" && signal.aborted) {
+        const serverCancellation = await cancelOnServer(requestId, authorization);
+        if (options?.signal?.aborted) throw new QueryAborted(requestId, serverCancellation);
       }
-      const result = await response.json().catch(() => null);
-      signal.throwIfAborted();
-      if (path === "/load" && result?.error === "Continue wait" && (response.ok || response.status === 400)) {
-        await delay(350, undefined, { signal });
-        continue;
-      }
-      if (response.status === 401 || response.status === 403) {
-        throw new QueryError("FORBIDDEN", "Cube 拒绝访问，请检查凭据和查询权限。");
-      }
-      if (!response.ok) throw new Error("Cube " + path + " 返回 HTTP " + response.status + "，请求 " + requestId);
-      if (!result || result.error) throw new Error("Cube " + path + " 返回错误，请求 " + requestId);
-      return result;
+      throw error;
     }
   }
 

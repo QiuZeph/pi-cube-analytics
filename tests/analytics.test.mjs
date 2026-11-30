@@ -159,6 +159,21 @@ test("明确清除分组或时间粒度都会移除时间分组", async () => {
   assert.deepEqual(requests.at(-1).groupBy, []);
 });
 
+test("按下单时间分组缺少粒度时追问，确认后保留原时间范围", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("按下单时间统计十月净收入");
+  const pending = await app.query({ mode: "new", groupBy: ["order_date"], time: { month: "2026-10" } });
+  assert.equal(pending.kind, "clarification");
+  assert.equal(pending.field, "granularity");
+  assert.ok(pending.options.some(({ id }) => id === "month"));
+  assert.equal(requests.length, 0);
+  app.beginTurn("按月");
+  const result = await app.query({ mode: "new" });
+  assert.equal(result.kind, "result");
+  assert.equal(requests[0].granularity, "month");
+  assert.deepEqual(requests[0].time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+});
+
 test("同名客户只接受真实用户选择，取消后保留上次成功状态", async () => {
   const { app, requests, lookups } = await setup({ lookupCustomers(term) {
     return ["101", "103"].filter((id) => term === "张三" || term === id)

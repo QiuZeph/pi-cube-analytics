@@ -65,7 +65,7 @@ npm run ask
 | 去掉客户筛选 | 张三 90 元、李四 55 元 |
 | 新问题，销售总额是多少 | 240 元 |
 
-会话保存在 `.pi-local/`。输入 `/resume` 可恢复会话，用 `/tree` 回到对应分支。澄清时回复「取消」可结束本题。查询进行中可按 Esc，客户端会停止等待。数据库内部的执行上限由 PostgreSQL 查询角色的 `statement_timeout` 控制。当前练习入口使用本地 `sales` 查询范围。
+会话保存在 `.pi-local/`。输入 `/resume` 可恢复会话，用 `/tree` 回到对应分支。澄清时回复「取消」可结束本题。查询进行中可按 Esc，客户端会停止等待并按请求号尝试撤销 Cube 队列任务。Cube 连接的 `CUBEJS_DB_QUERY_TIMEOUT` 将已经提交到 PostgreSQL 的单条语句限制在 10 秒。当前练习入口使用本地 `sales` 查询范围。
 
 如果澄清时没能保存完整草稿，系统会保留原问题。选定口径后，先核对重新整理出的查询范围，再回复「确认执行」。如果确认后有个字段校验失败，可以修正该字段并继续，已经确认的口径和其他条件会保留。
 
@@ -76,7 +76,9 @@ npm run verify:stage2
 npm run verify:stage2 -- --live
 ~~~
 
-两条阶段 2 验收命令均查询真实 Cube 和 PostgreSQL。第一条用固定的测试模型验证工具顺序和分支恢复，第二条调用 DeepSeek。工具调用和查询结果分别保存到 `.pi-local/stage2-verification.json` 和 `.pi-local/stage2-live.json`。
+两条阶段 2 验收命令均查询真实 Cube 和 PostgreSQL。第一条用固定的测试模型验证工具顺序、分支恢复、同名客户、时间粒度和在途取消，第二条用 DeepSeek 验证主流程。每轮成功查询都用独立 SQL 核对指标、条件、客户、金额和结果行。工具调用与对账结果分别保存到 `.pi-local/stage2-verification.json` 和 `.pi-local/stage2-live.json`。
+
+取消用例临时锁住本地练习库的订单表，观测一个真实 SQL 在锁上等待。报告分别记录 Pi 停止等待的耗时、Cube 的队列撤销确认和 PostgreSQL 语句结束的耗时。当前 PostgreSQL 驱动在队列撤销后仍可能执行已经提交的语句，直到 10 秒超时。验收结束会释放锁并清理同名客户的临时测试数据。
 
 ### 代码阅读路线
 

@@ -25,6 +25,18 @@ export const maxRows = 100;
 
 type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE";
 export type RepairField = Exclude<keyof QueryPatch, "mode" | "metric">;
+export type ServerCancellation = "acknowledged" | "not_found" | "unconfirmed";
+
+export class QueryAborted extends Error {
+  readonly requestId: string;
+  readonly serverCancellation: ServerCancellation;
+  constructor(requestId: string, serverCancellation: ServerCancellation) {
+    super("查询已取消");
+    this.name = "AbortError";
+    this.requestId = requestId;
+    this.serverCancellation = serverCancellation;
+  }
+}
 
 export class QueryError extends Error {
   readonly code: QueryErrorCode;

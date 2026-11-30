@@ -9,8 +9,13 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
   const abort = new AbortController();
   const server = createServer((request, response) => {
     request.resume();
-    received.push(request.headers["x-request-id"]);
     response.setHeader("Content-Type", "application/json");
+    if (request.method === "DELETE") {
+      received.push(request.url);
+      response.end(JSON.stringify({ result: [{ requestId: "abort-test" }] }));
+      return;
+    }
+    received.push(request.headers["x-request-id"]);
     const forbidden = request.headers["x-request-id"] === "forbidden-test";
     if (forbidden) response.statusCode = 403;
     response.end(JSON.stringify(forbidden ? { error: "Forbidden" } : received.length === 2 ? { data: [] } : { error: "Continue wait" }));
@@ -25,9 +30,11 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
     const client = createLocalCubeClient();
     const query = { measures: ["orders.net_revenue"], timezone: "Asia/Shanghai" };
     assert.deepEqual(await client.load(query, { requestId: "wait-test" }), []);
-    await assert.rejects(client.load(query, { requestId: "abort-test", signal: abort.signal }), /abort/i);
+    await assert.rejects(client.load(query, { requestId: "abort-test", signal: abort.signal }), {
+      name: "AbortError", requestId: "abort-test", serverCancellation: "acknowledged",
+    });
     await assert.rejects(client.load(query, { requestId: "forbidden-test" }), { code: "FORBIDDEN" });
-    assert.deepEqual(received, ["wait-test", "wait-test", "abort-test", "forbidden-test"]);
+    assert.deepEqual(received, ["wait-test", "wait-test", "abort-test", "/cubejs-api/v1/running-query/abort-test", "forbidden-test"]);
   } finally {
     if (previousPort === undefined) delete process.env.CUBE_PORT;
     else process.env.CUBE_PORT = previousPort;

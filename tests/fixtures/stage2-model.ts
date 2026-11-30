@@ -8,6 +8,7 @@ export default function stage2Model(pi: ExtensionAPI) {
   });
   const query = (args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage(fauxToolCall("cube_query", args), { stopReason: "toolUse" });
   let askFirst = false;
+  let confirmation: "customer" | "month" | undefined;
   faux.setResponses([
     (context) => {
       assert.deepEqual(getCurrentTools(context.messages).map((tool) => tool.name).sort(), ["cube_ask", "cube_query", "cube_search"]);
@@ -15,10 +16,23 @@ export default function stage2Model(pi: ExtensionAPI) {
       const user = typeof message === "string" ? message : message?.find((item) => item.type === "text")?.text;
       if (user === "按客户拆分") return query({ mode: "followup", groupBy: ["customer"] });
       if (user === "销售总额是多少") return query({ mode: "new", metric: "gross_revenue" });
+      const duplicate = user?.match(/只查(同名验收客户\d+)的十月净收入/u);
+      if (duplicate) {
+        confirmation = "customer";
+        return query({ mode: "new", customer: duplicate[1], time: { month: "2026-10" } });
+      }
+      if (user === "按下单时间查 2026 年 10 月净收入") {
+        confirmation = "month";
+        return query({ mode: "new", groupBy: ["order_date"], time: { month: "2026-10" } });
+      }
+      if (user === "验收取消查询，查 2001 年 1 月净收入") {
+        return query({ mode: "new", time: { month: "2001-01" } });
+      }
       askFirst = user?.endsWith("，先确认口径") ?? false;
       return fauxAssistantMessage(fauxToolCall("cube_search", { term: "收入" }), { stopReason: "toolUse" });
     },
     (context) => {
+      if (confirmation) return query({ mode: "new" });
       const found = context.messages.findLast((message) => message.role === "toolResult");
       assert.equal(found?.toolName, "cube_search");
       return fauxAssistantMessage("请先选择收入口径。");
