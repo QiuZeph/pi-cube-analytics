@@ -24,12 +24,15 @@ export type QueryState = {
 export const maxRows = 100;
 
 type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE";
+export type RepairField = Exclude<keyof QueryPatch, "mode" | "metric">;
 
 export class QueryError extends Error {
   readonly code: QueryErrorCode;
-  constructor(code: QueryErrorCode, message: string) {
+  readonly field?: RepairField;
+  constructor(code: QueryErrorCode, message: string, field?: RepairField) {
     super(message);
     this.code = code;
+    this.field = field;
   }
 }
 
@@ -47,7 +50,7 @@ export function resolveRange(time: TimeInput, now: Date, timezone: string): Date
   if ("month" in time) {
     const current = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit" }).format(now);
     const month = time.month === "last" ? current : time.month;
-    if (!isDate(month + "-01")) throw new QueryError("INVALID_INPUT", "月份请使用 YYYY-MM 或 last");
+    if (!isDate(month + "-01")) throw new QueryError("INVALID_INPUT", "月份请使用 YYYY-MM 或 last", "time");
     const date = new Date(month + "-01T00:00:00Z");
     if (time.month === "last") date.setUTCMonth(date.getUTCMonth() - 1);
     const start = date.toISOString().slice(0, 10);
@@ -55,7 +58,7 @@ export function resolveRange(time: TimeInput, now: Date, timezone: string): Date
     return { start, endExclusive: date.toISOString().slice(0, 10) };
   }
   if (!isDate(time.start) || !isDate(time.endExclusive) || time.start >= time.endExclusive) {
-    throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期要晚于开始日期");
+    throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期要晚于开始日期", "time");
   }
   return { start: time.start, endExclusive: time.endExclusive };
 }

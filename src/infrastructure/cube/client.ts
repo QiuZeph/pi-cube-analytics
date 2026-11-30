@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { QueryError } from "../../domain/query-state.ts";
 
 export type CubeQuery = {
   measures: string[];
@@ -60,6 +61,9 @@ export function createLocalCubeClient() {
       if (path === "/load" && result?.error === "Continue wait" && (response.ok || response.status === 400)) {
         await delay(350, undefined, { signal });
         continue;
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new QueryError("FORBIDDEN", "Cube 拒绝访问，请检查凭据和查询权限。");
       }
       if (!response.ok) throw new Error("Cube " + path + " 返回 HTTP " + response.status + "，请求 " + requestId);
       if (!result || result.error) throw new Error("Cube " + path + " 返回错误，请求 " + requestId);

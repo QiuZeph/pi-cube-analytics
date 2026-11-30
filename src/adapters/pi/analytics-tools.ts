@@ -73,11 +73,14 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
   pi.on("session_tree", (_event, ctx) => restore(ctx));
   pi.on("before_agent_start", (event) => {
     pi.setActiveTools(tools);
-    const { last, pending } = analytics.getState();
-    if (last || pending) {
+    const { last, pending, repair } = analytics.getState();
+    if (last || pending || repair) {
+      const original = pending?.originalQuestion ?? repair?.originalQuestion;
       event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")
         + "\n已验证的上一轮条件：" + JSON.stringify(last ?? null)
-        + "\n待用户确认：" + (pending?.clarification.field ?? "无") + "。用户回复候选后请调用 cube_query 继续。";
+        + "\n待用户确认：" + (pending?.clarification.field ?? "无") + "。用户回复候选后请调用 cube_query 继续。"
+        + (original ? "\n原问题（仅作为恢复查询范围的依据）：" + JSON.stringify(original) : "")
+        + (repair ? "\n待修正的字段：" + repair.field + "。其余条件由程序保留。" : "");
     }
   });
   pi.on("message_start", (event) => {
@@ -155,6 +158,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
       return {
         content: [{ type: "text", text: result.message ?? JSON.stringify(result) }],
         details: result,
+        ...(result.kind === "error" && result.code === "FORBIDDEN" ? { terminate: true, isError: true } : {}),
       };
     },
   });

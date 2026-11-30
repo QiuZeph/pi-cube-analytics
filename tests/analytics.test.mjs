@@ -49,10 +49,54 @@ test("搜索发现歧义后不可猜指标，显式新问题会清掉待澄清�
   const blocked = await app.query({ mode: "new", metric: "gross_revenue", groupBy: ["customer"] });
   assert.equal(blocked.kind, "clarification");
   assert.equal(requests.length, 0);
-  app.beginTurn("新问题，销售总额是多少");
+  app.beginTurn("2026 年 11 月销售总额是多少");
+  assert.equal((await app.query({ mode: "followup", metric: "gross_revenue" })).kind, "clarification");
   const result = await app.query({ mode: "new", metric: "gross_revenue" });
   assert.equal(result.kind, "result");
   assert.deepEqual(result.state.groupBy, []);
+});
+
+test("兜底澄清保留原问题，重建的范围要经用户确认才查数", async () => {
+  const { app, requests } = await setup();
+  const originalQuestion = "按客户查 2026 年 10 月收入";
+  app.beginTurn(originalQuestion);
+  assert.equal(app.deferMetricClarification().kind, "clarification");
+  assert.equal(app.getState().pending.originalQuestion, originalQuestion);
+  app.restore(app.getState());
+  app.beginTurn("净收入");
+  const preview = await app.query({
+    mode: "new", metric: "gross_revenue", groupBy: ["customer"], time: { month: "2026-10" },
+  });
+  assert.equal(preview.kind, "clarification");
+  assert.equal(preview.field, "query");
+  assert.match(preview.message, /净收入/u);
+  assert.match(preview.message, /2026-10-01/u);
+  assert.match(preview.message, /客户/u);
+  assert.equal(requests.length, 0);
+  app.beginTurn("确认执行");
+  const result = await app.query({ mode: "new", metric: "gross_revenue" });
+  assert.equal(result.kind, "result");
+  assert.deepEqual(result.state.groupBy, ["customer"]);
+  assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+  assert.deepEqual(requests[0].measures, ["orders.net_revenue"]);
+});
+
+test("口径确认后能修正出错字段，并保留原分组和已确认指标", async () => {
+  const { app, requests } = await setup();
+  app.beginTurn("按客户查询收入");
+  await app.ask({ mode: "new", groupBy: ["customer"], time: { month: "2026-13" } }, "metric");
+  app.beginTurn("净收入");
+  const invalid = await app.query({ mode: "new" });
+  assert.equal(invalid.code, "INVALID_INPUT");
+  assert.equal(invalid.field, "time");
+  assert.equal(requests.length, 0);
+  app.restore(app.getState());
+  app.beginTurn("改成 2026 年 10 月");
+  const result = await app.query({ mode: "followup", metric: "gross_revenue", time: { month: "2026-10" } });
+  assert.equal(result.kind, "result");
+  assert.deepEqual(result.state.groupBy, ["customer"]);
+  assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+  assert.deepEqual(requests[0].measures, ["orders.net_revenue"]);
 });
 
 test("追问合并日期和客户，支持清空筛选和切回旧分支", async () => {

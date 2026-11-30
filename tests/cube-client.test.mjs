@@ -11,7 +11,9 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
     request.resume();
     received.push(request.headers["x-request-id"]);
     response.setHeader("Content-Type", "application/json");
-    response.end(JSON.stringify(received.length === 2 ? { data: [] } : { error: "Continue wait" }));
+    const forbidden = request.headers["x-request-id"] === "forbidden-test";
+    if (forbidden) response.statusCode = 403;
+    response.end(JSON.stringify(forbidden ? { error: "Forbidden" } : received.length === 2 ? { data: [] } : { error: "Continue wait" }));
     if (received.length === 3) abort.abort();
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -24,7 +26,8 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
     const query = { measures: ["orders.net_revenue"], timezone: "Asia/Shanghai" };
     assert.deepEqual(await client.load(query, { requestId: "wait-test" }), []);
     await assert.rejects(client.load(query, { requestId: "abort-test", signal: abort.signal }), /abort/i);
-    assert.deepEqual(received, ["wait-test", "wait-test", "abort-test"]);
+    await assert.rejects(client.load(query, { requestId: "forbidden-test" }), { code: "FORBIDDEN" });
+    assert.deepEqual(received, ["wait-test", "wait-test", "abort-test", "forbidden-test"]);
   } finally {
     if (previousPort === undefined) delete process.env.CUBE_PORT;
     else process.env.CUBE_PORT = previousPort;
