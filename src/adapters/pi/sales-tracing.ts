@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { QueryReceipt } from "../../application/analytics-data.ts";
 
 const toolNames = new Set(["cube_search", "cube_ask", "cube_query"]);
 type Candidate = { id: string; label?: string; title?: string };
 type TraceContext = { originalQuestion?: string; authorizedCandidates?: readonly Candidate[]; fewShotIds?: readonly string[] };
-type QueryReceipt = { requestId: string; step?: string; scope?: unknown };
+type LoggedQuery = Omit<QueryReceipt, "scope"> & { scope: ReturnType<typeof scopeOf> };
 type Fields = Record<string, unknown>;
 
 function fields(value: unknown): Fields {
@@ -80,7 +81,7 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
       traceId: randomUUID(), timestamp: new Date().toISOString(), started: performance.now(),
       catalogVersion, question, originalQuestion: question,
       authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[],
-      queries: [] as QueryReceipt[], tools: [] as Fields[], modelTurns: [] as Fields[],
+      queries: [] as LoggedQuery[], tools: [] as Fields[], modelTurns: [] as Fields[],
       turnIndex: undefined as number | undefined,
       scopeByCallId: new Map<string, ReturnType<typeof scopeOf>>(),
     };
@@ -136,8 +137,8 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
       if (authorizedCandidates) current.authorizedCandidates = candidatesOf(authorizedCandidates) ?? [];
       if (fewShotIds) current.fewShotIds = [...fewShotIds];
     },
-    recordQuery({ requestId, step, scope }: QueryReceipt) {
-      current?.queries.push({ requestId, step, scope: scopeOf(scope) });
+    recordQuery({ requestId, step, scope, durationMs, status, rowCount, errorCode }: QueryReceipt) {
+      current?.queries.push({ requestId, step, scope: scopeOf(scope), durationMs, status, rowCount, errorCode });
     },
   };
 }

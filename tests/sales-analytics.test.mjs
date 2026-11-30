@@ -5,7 +5,8 @@ import { createAnalytics } from "../src/application/analytics.ts";
 import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.ts";
 import { buildCatalog } from "../src/infrastructure/cube/catalog.ts";
 
-function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gross_revenue: "305.00" }]) {
+function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gross_revenue: "305.00" }],
+  { onQuery, secondStepError } = {}) {
   const catalog = {
     version: "sales-v1", timezone: "Asia/Shanghai",
     metrics: [{
@@ -25,11 +26,12 @@ function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gros
   };
   const requests = [];
   const app = createAnalytics({
-    catalog, accessTags, now: () => new Date("2026-11-30T12:00:00Z"),
+    catalog, accessTags, now: () => new Date("2026-11-30T12:00:00Z"), onQuery,
     data: {
       async lookupCustomers() { throw new Error("销售场景没有开放客户维度"); },
       async execute(state, options) {
         requests.push({ state, options });
+        if (secondStepError && requests.length === 2) throw secondStepError;
         return {
           rows: state.groupBy.includes("region") ? firstRows : [{ "product.id": "p06", gross_revenue: "120.00" }],
           columns: [{ key: state.metric, title: "销售总额" }], truncated: false,
@@ -202,4 +204,20 @@ test("两步查询按实际区域 ID 排序和传参，不依赖 Catalog 的分�
   assert.deepEqual(queries[0].order, { "sales_items.gross_revenue": "asc", "sales_orders.region_id": "asc" });
   assert.deepEqual(queries[1].order, { "sales_items.gross_revenue": "desc", "sales_products.product_id": "asc" });
   assert.deepEqual(queries[1].filters[0], { member: "sales_orders.region_id", operator: "equals", values: ["north"] });
+});
+
+test("第二步失败仍记录已经执行的两步和第一步的行数及各自耗时", async () => {
+  const receipts = [];
+  const { app, requests } = setup(undefined, undefined, {
+    onQuery: (receipt) => receipts.push(receipt), secondStepError: new Error("第二步读库失败"),
+  });
+  app.beginTurn("找上个月销售额最低的地区，再查商品排名");
+  const result = await app.runPlan({ kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 });
+  assert.equal(result.code, "CUBE_UNAVAILABLE");
+  assert.deepEqual(receipts.map(({ requestId, step, status, rowCount, errorCode }) => ({ requestId, step, status, rowCount, errorCode })), [
+    { requestId: requests[0].options.requestId, step: "lowest_region", status: "result", rowCount: 1, errorCode: undefined },
+    { requestId: requests[1].options.requestId, step: "product_ranking", status: "error", rowCount: undefined, errorCode: "CUBE_UNAVAILABLE" },
+  ]);
+  assert.ok(receipts.every(({ durationMs }) => Number.isFinite(durationMs) && durationMs >= 0));
+  assert.equal(app.getState().last, undefined);
 });

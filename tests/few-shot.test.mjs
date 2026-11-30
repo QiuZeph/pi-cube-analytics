@@ -40,6 +40,19 @@ test("sales examples cover four patterns with fixture results and a minimal foll
   assert.deepEqual(chooseExamples("收入", examples), []);
 });
 
+test("Few-shot evidence validation fails when independent SQL no longer matches the saved rows", async () => {
+  const { checkExampleEvidence } = await import("../scripts/verification/stage3-postgres.mjs");
+  const examples = [{ id: "january", turns: [{
+    evidence: { columns: ["gross_revenue"], rows: [["12.35"]] },
+  }] }];
+  const sql = "SELECT '12.3500' AS gross_revenue";
+  const evidence = { "january:1": { sql, rows: [{ gross_revenue: "12.3500" }] } };
+  assert.equal(checkExampleEvidence(examples, evidence)[0].sql, sql);
+  evidence["january:1"].rows[0].gross_revenue = "12.36";
+  assert.throws(() => checkExampleEvidence(examples, evidence), /january:1/u);
+  assert.throws(() => checkExampleEvidence(examples, {}), /january:1/u);
+});
+
 test("sales tracing links actual backend requests to one redacted, timed settled run", async () => {
   const { installSalesTracing } = await import("../src/adapters/pi/sales-tracing.ts");
   const file = join(tmpdir(), "pi-sales-trace-" + randomUUID() + ".jsonl");
@@ -59,8 +72,8 @@ test("sales tracing links actual backend requests to one redacted, timed settled
       stopReason: "toolUse", durationMs: 8, content: [{ type: "text", text: "secret-value" }],
     } });
     emit("tool_execution_start", { toolCallId: "tool-1", toolName: "cube_query", args: { ...scope, apiKey: "secret-value" } });
-    tracing.recordQuery({ requestId: "cube-1", step: "lowest_region", scope: { groupBy: ["region"] } });
-    tracing.recordQuery({ requestId: "cube-2", step: "product_ranking", scope });
+    tracing.recordQuery({ requestId: "cube-1", step: "lowest_region", scope: { groupBy: ["region"] }, status: "result", durationMs: 4, rowCount: 1 });
+    tracing.recordQuery({ requestId: "cube-2", step: "product_ranking", scope, status: "result", durationMs: 7, rowCount: 1 });
     emit("tool_execution_end", { toolCallId: "tool-1", toolName: "cube_query", durationMs: 12, isError: false, result: {
       details: { kind: "result", state: scope, requestId: "cube-2", steps: [
         { id: "lowest_region", requestId: "cube-1", state: { groupBy: ["region"] }, rows: [{ "region.id": "north" }], query },
@@ -86,7 +99,7 @@ test("sales tracing links actual backend requests to one redacted, timed settled
     assert.deepEqual(trace.fewShotIds, ["south-october-product-ranking"]);
     assert.deepEqual(trace.requestIds, ["cube-1", "cube-2"]);
     assert.equal(trace.queryCount, 2);
-    assert.deepEqual(trace.queries[1], { requestId: "cube-2", step: "product_ranking", scope });
+    assert.deepEqual(trace.queries[1], { requestId: "cube-2", step: "product_ranking", scope, status: "result", durationMs: 7, rowCount: 1 });
     assert.equal(trace.tools[0].toolCallId, "tool-1");
     assert.equal(trace.tools[0].durationMs, 12);
     assert.equal(trace.tools[0].steps[0].confirmedRegion, "north");

@@ -1,6 +1,16 @@
 import type { QueryState } from "../domain/query-state.ts";
 
 export type RequestOptions = { requestId: string; signal: AbortSignal };
+export type QueryReceipt = {
+  requestId: string;
+  step?: "lowest_region" | "product_ranking";
+  scope: QueryState | { customer: string };
+  durationMs: number;
+  status: "result" | "error" | "cancelled";
+  rowCount?: number;
+  errorCode?: string;
+};
+
 export type AnalyticsTable = {
   columns: { key: string; title: string }[];
   rows: Record<string, string | number | boolean | null>[];

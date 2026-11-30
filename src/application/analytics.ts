@@ -4,7 +4,7 @@ import {
   maxRows, maxSalesDays, normalize, QueryAborted, QueryError, resolveRange, salesTurnTimeoutMs,
   type QueryPatch, type QueryState, type RepairField, type SalesPlan, type ServerCancellation,
 } from "../domain/query-state.ts";
-import type { AnalyticsData, AnalyticsTable, RequestOptions } from "./analytics-data.ts";
+import type { AnalyticsData, AnalyticsTable, QueryReceipt, RequestOptions } from "./analytics-data.ts";
 import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate } from "./catalog-search.ts";
 
 type Field = "metric" | "customer" | "region" | "time" | "granularity" | "query";
@@ -23,7 +23,7 @@ type Result = AnalyticsTable & {
   steps?: PlanStep[];
 };
 type PlanStep = Pick<AnalyticsTable, "rows" | "query"> & {
-  id: "lowest_region" | "product_ranking";
+  id: NonNullable<QueryReceipt["step"]>;
   dependsOn?: "lowest_region";
   requestId: string;
   state: QueryState;
@@ -53,7 +53,7 @@ type Dependencies = {
   accessTags: readonly string[];
   now: () => Date;
   data: AnalyticsData;
-  onQuery?: (event: { requestId: string; step?: PlanStep["id"]; scope: QueryState | { customer: string } }) => void;
+  onQuery?: (receipt: QueryReceipt) => void;
 };
 
 const cancelled: Cancelled = { kind: "cancelled", message: "已取消本轮查询。" };
@@ -195,6 +195,27 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     return AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
   }
 
+  async function observeQuery<T extends AnalyticsTable | { id: string; label: string }[]>(
+    scope: QueryReceipt["scope"], options: RequestOptions, execute: () => Promise<T>, step?: QueryReceipt["step"],
+  ): Promise<T> {
+    if (!onQuery) return execute();
+    const started = performance.now();
+    const receipt = () => ({ requestId: options.requestId, step, scope, durationMs: performance.now() - started });
+    let result: T;
+    try {
+      result = await execute();
+    } catch (error) {
+      const cancelled = options.signal.aborted || error instanceof QueryAborted;
+      const timedOut = cancelled && options.signal.reason?.name === "TimeoutError";
+      const status = cancelled && !timedOut ? "cancelled" : "error";
+      const errorCode = timedOut ? "TIME_LIMIT" : cancelled ? "CANCELLED" : asError(error, options.requestId).code;
+      onQuery({ ...receipt(), status, errorCode });
+      throw error;
+    }
+    onQuery({ ...receipt(), status: "result", rowCount: Array.isArray(result) ? result.length : result.rows.length });
+    return result;
+  }
+
   function unsupportedSalesMetric(text: string) {
     if (regions.length && /利润|\bprofit\b/iu.test(text) && !mentionedMetrics(text, catalog.metrics).length) {
       return new QueryError("UNKNOWN_METRIC", "销售目录没有定义利润指标。");
@@ -292,9 +313,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     }
     if (patch.customer) {
       const term = patch.customer.trim();
-      const requestId = randomUUID();
-      onQuery?.({ requestId, scope: { customer: term } });
-      const candidates = await data.lookupCustomers(term, { ...options, requestId });
+      const lookupOptions = { ...options, requestId: randomUUID() };
+      const candidates = await observeQuery({ customer: term }, lookupOptions, () => data.lookupCustomers(term, lookupOptions));
       if (candidates.length > 1) return { ...clarify("customer", candidates), resolvedMetric: metric.id };
       if (!candidates.length) throw new QueryError("INVALID_INPUT", "未找到该客户，请核对名称或客户 ID", "customer");
       customerId = candidates[0].id;
@@ -387,8 +407,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
         return clarification;
       }
       active.requests++;
-      onQuery?.({ requestId, scope: queryState });
-      const table = await data.execute(queryState, options);
+      const table = await observeQuery(queryState, options, () => data.execute(queryState, options));
       if (signal.aborted || turn !== active) return cancelled;
       state = { ...state, last: queryState, repair: undefined };
       return {
@@ -451,8 +470,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       if ("kind" in first) throw new QueryError("CLARIFICATION_REQUIRED", "请明确指标和时间后再提出两步查询。");
       deadline.throwIfAborted();
       active.requests++;
-      onQuery?.({ requestId, step: "lowest_region", scope: first.state });
-      const lowest = await data.execute(first.state, { requestId, signal: deadline });
+      const firstOptions = { requestId, signal: deadline };
+      const lowest = await observeQuery(first.state, firstOptions, () => data.execute(first.state, firstOptions), "lowest_region");
       deadline.throwIfAborted();
       if (turn !== active) return cancelled;
       steps.push({ id: "lowest_region", requestId, state: first.state, rows: lowest.rows, query: lowest.query });
@@ -468,8 +487,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       }, { requestId, signal: deadline }, true);
       if ("kind" in second) throw new QueryError("CLARIFICATION_REQUIRED", "商品排名仍缺少必填条件。");
       deadline.throwIfAborted();
-      onQuery?.({ requestId, step: "product_ranking", scope: second.state });
-      const table = await data.execute(second.state, { requestId, signal: deadline });
+      const secondOptions = { requestId, signal: deadline };
+      const table = await observeQuery(second.state, secondOptions, () => data.execute(second.state, secondOptions), "product_ranking");
       deadline.throwIfAborted();
       if (turn !== active) return cancelled;
       steps.push({ id: "product_ranking", dependsOn: "lowest_region", requestId, state: second.state, rows: table.rows, query: table.query });
@@ -528,8 +547,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
           if (state.pending || turn.cancelled || metricChoices().length > 1) {
             return { kind: "error", code: "CLARIFICATION_REQUIRED", message: "先由用户确认查询口径。" };
           }
-          onQuery?.({ requestId, scope: { customer: term.trim() } });
-          const candidates = await data.lookupCustomers(term.trim(), { requestId, signal: signalForTurn(signal, turn) });
+          const options = { requestId, signal: signalForTurn(signal, turn) };
+          const candidates = await observeQuery({ customer: term.trim() }, options, () => data.lookupCustomers(term.trim(), options));
           return signal.aborted ? cancelled : { kind: "candidates", ambiguous: candidates.length > 1, candidates };
         }
         const candidates = catalog.dimensions.filter(({ id, aliases, title }) =>

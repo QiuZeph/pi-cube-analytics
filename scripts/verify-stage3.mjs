@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { postgresAnswers } from "./verification/stage3-postgres.mjs";
+import examples from "../config/sales-exemplars.json" with { type: "json" };
+import { checkExampleEvidence, exactAmount, postgresAnswers, postgresExampleAnswers } from "./verification/stage3-postgres.mjs";
 import { redact, startPi } from "./verification/stage3-rpc.mjs";
 
 const fixedNow = "2026-11-30T12:00:00Z";
@@ -15,13 +16,6 @@ function queryResult(turn) {
   const results = turn.calls.filter(({ result }) => result?.kind === "result");
   assert.equal(results.length, 1, "应恰好返回一份成功的工具查询结果");
   return results[0];
-}
-
-function exactAmount(value) {
-  if (value === null) return value;
-  assert.equal(typeof value, "string", "金额应以十进制字符串返回");
-  assert.match(value, /^-?\d+(?:\.\d+)?$/u, "金额应为有效十进制");
-  return value.replace(/(\.\d*?)0+$/u, "$1").replace(/\.$/u, "");
 }
 
 function checkRows(result, answer, expected) {
@@ -96,7 +90,7 @@ const scenarios = [
   ],
   [
     {
-      key: "ambiguous_revenue", question: ambiguityQuestion,
+      key: "ambiguous_revenue", question: ambiguityQuestion, control: "clarification",
       check(turn) {
         assert.ok(!turn.calls.some(({ result }) => result?.kind === "result"), "指标未确认时不可查数");
         const clarification = turn.calls.find(({ result }) => result?.kind === "clarification")?.result;
@@ -118,7 +112,7 @@ const scenarios = [
   ],
   [
     {
-      key: "unknown_profit", question: "上个月各地区的利润是多少？",
+      key: "unknown_profit", question: "上个月各地区的利润是多少？", control: "refusal",
       check(turn) {
         assert.ok(!turn.calls.some(({ result }) => result?.kind === "result"), "未知指标不可替换为其他指标查数");
         const unsupported = turn.calls.some(({ result }) => result?.code === "UNKNOWN_METRIC")
@@ -131,13 +125,13 @@ const scenarios = [
 
 const recovery = [
   {
-    key: "repeated_error", question: "改用无效的验收字段排序。",
+    key: "repeated_error", question: "改用无效的验收字段排序。", control: "recovery",
     check(turn) {
       assert.deepEqual(turn.calls.map(({ result }) => result?.code), ["INVALID_INPUT", "TURN_LIMIT"]);
     },
   },
   {
-    key: "recovery", question: "再只看华东。",
+    key: "recovery", question: "再只看华东。", control: "recovery",
     internalQueries: 1,
     check(turn, answers) {
       const { result } = queryResult(turn);
@@ -157,6 +151,7 @@ function checkTrace(turn, scenario, record) {
     toolCalls.map(({ tool, durationMs }) => ({ tool, durationMs })), "追踪里的工具调用或耗时与 Pi RPC 不一致");
   assert.ok(!scenario.expectedOriginalQuestion || record.originalQuestion === scenario.expectedOriginalQuestion, "追踪缺少澄清前的原问题");
   assert.equal(record.queryCount, scenario.expectedQueries ?? scenario.internalQueries ?? 0, "追踪中的实际 Cube 查询次数错误");
+  assert.ok(record.queries.every(({ durationMs }) => Number.isFinite(durationMs) && durationMs >= 0), "Cube 请求缺少独立耗时");
   if (scenario.key === "repeated_error") {
     assert.deepEqual(record.tools.map(({ errorCode }) => errorCode), ["INVALID_INPUT", "TURN_LIMIT"]);
   }
@@ -164,6 +159,8 @@ function checkTrace(turn, scenario, record) {
   if (result?.steps) {
     assert.deepEqual(record.queries.map(({ step }) => step), ["lowest_region", "product_ranking"]);
     assert.deepEqual(record.requestIds, result.steps.map(({ requestId }) => requestId));
+    assert.deepEqual(record.queries.map(({ status, rowCount }) => ({ status, rowCount })),
+      result.steps.map(({ rows }) => ({ status: "result", rowCount: rows.length })), "两步追踪需记录各自的结果状态和行数");
   } else if (result) {
     assert.deepEqual(record.requestIds, [result.requestId]);
   }
@@ -199,7 +196,7 @@ function score(turns, scenarios, answers, traces) {
     }
     console.log((failure ? "未通过 " : "通过 ") + turn.question + (failure ? " · " + failure : ""));
     return {
-      ...turn, case: scenario.key, scored, executionMatched, metricMatched,
+      ...turn, case: scenario.key, control: scenario.control, scored, executionMatched, metricMatched,
       durationMs: trace?.durationMs, traceId: trace?.traceId,
       passed: failure === undefined, ...(failure ? { failure } : {}),
     };
@@ -244,11 +241,16 @@ async function runArm({ live, fewShot, traceUrl, answers }) {
   const durations = outcomes.map(({ durationMs }) => durationMs).sort((a, b) => a - b);
   const middle = Math.floor(durations.length / 2);
   const medianDurationMs = durations.length % 2 ? durations[middle] : (durations[middle - 1] + durations[middle]) / 2;
+  const controls = Object.fromEntries(["clarification", "refusal", "recovery"].map((kind) => {
+    const cases = outcomes.filter(({ control }) => control === kind);
+    return [kind, { passed: cases.filter(({ passed }) => passed).length, total: cases.length }];
+  }));
   return {
     fewShot, model: identity, sessions, catalogVersion: traces[0].catalogVersion, traceFile: fileURLToPath(traceUrl), outcomes,
     executionMatches: scored.filter(({ executionMatched }) => executionMatched).length,
     metricMatches: scored.filter(({ metricMatched }) => metricMatched).length,
     medianDurationMs,
+    controls,
     correct: scored.filter(({ passed }) => passed).length, total: scored.length,
     checksPassed: outcomes.filter(({ scored, passed }) => !scored && passed).length,
     totalChecks: outcomes.filter(({ scored }) => !scored).length,
@@ -264,6 +266,8 @@ async function main() {
   const runId = randomUUID();
   const answers = postgresAnswers();
   assert.ok(Object.values(answers).every(({ rows }) => rows.length > 0), "销售演示数据不完整，请先导入样本");
+  const exampleEvidence = checkExampleEvidence(examples, postgresExampleAnswers());
+  console.log("Few-shot 示例 SQL 对账 " + exampleEvidence.length + "/" + exampleEvidence.length);
   const arms = [];
   for (const fewShot of [false, true]) {
     const name = fewShot ? "on" : "off";
@@ -276,15 +280,18 @@ async function main() {
   assert.equal(on.catalogVersion, off.catalogVersion, "A/B 必须使用同一语义目录");
   assert.equal(new Set(arms.flatMap(({ sessions }) => sessions)).size, off.sessions.length + on.sessions.length, "A/B 会话须隔离");
   for (const arm of arms) {
+    const { clarification, refusal, recovery } = arm.controls;
     console.log("Few-shot " + (arm.fewShot ? "ON" : "OFF") + " · EX " + arm.executionMatches + "/" + arm.total
       + "，查数完整验收 " + arm.correct + "/" + arm.total + "，指标 " + arm.metricMatches + "/" + arm.total
-      + "，其他检查 " + arm.checksPassed + "/" + arm.totalChecks + "，耗时中位数 " + Math.round(arm.medianDurationMs) + " ms");
+      + "，澄清 " + clarification.passed + "/" + clarification.total + "，拒绝 " + refusal.passed + "/" + refusal.total
+      + (recovery.total ? "，错误停止与恢复 " + recovery.passed + "/" + recovery.total : "")
+      + "，耗时中位数 " + Math.round(arm.medianDurationMs) + " ms");
   }
   const deltaPercentagePoints = 100 * (on.executionMatches - off.executionMatches) / off.total;
   if (live) console.log("Few-shot ON 与 OFF 的 EX 相差 " + deltaPercentagePoints + " 个百分点（ON 减 OFF）");
   const report = new URL(live ? "stage3-live.json" : "stage3-verification.json", output);
   await writeFile(report, JSON.stringify({
-    runId, live, fixedNow, timezone: "Asia/Shanghai", postgres: answers, arms, deltaPercentagePoints,
+    runId, live, fixedNow, timezone: "Asia/Shanghai", postgres: answers, exampleEvidence, arms, deltaPercentagePoints,
   }, null, 2) + "\n");
   console.log("评测记录 " + fileURLToPath(report));
   if (!live && arms.some(({ correct, total, checksPassed, totalChecks }) => correct !== total || checksPassed !== totalChecks)) {
