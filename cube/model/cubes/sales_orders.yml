@@ -1,0 +1,18 @@
+cubes:
+  - name: sales_orders
+    sql_table: sales.orders
+    joins:
+      - name: sales_regions
+        relationship: many_to_one
+        sql: "{CUBE}.region_id = {sales_regions}.region_id"
+    dimensions:
+      - name: order_id
+        sql: order_id
+        type: string
+        primary_key: true
+      - name: region_id
+        sql: region_id
+        type: string
+      - name: order_date
+        sql: order_date
+        type: time

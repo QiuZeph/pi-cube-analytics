@@ -8,7 +8,7 @@
 
 ## 开发进度
 
-已完成 Pi 启动验证、Cube 与 PostgreSQL 对账，以及第 2 阶段的终端问数。终端支持指标搜索、口径澄清、真实查数和会话状态恢复。
+已完成 Pi 启动验证、Cube 与 PostgreSQL 对账、终端问数和销售分析。终端支持指标搜索、口径澄清、真实查数、会话恢复、商品排名和两步查询。
 
 项目启动器为 Pi 指定自己的配置目录 `.pi-local/` 和问数提示词。发布包依赖固定在 Pi 1.7.0，同版本的官方源码用于读代码和调试。
 
@@ -86,6 +86,42 @@ npm run verify:stage2 -- --live
 2. [analytics-tools.ts](./src/adapters/pi/analytics-tools.ts) 注册 Pi 工具，提取真实用户回复，保存和恢复当前分支的状态，渲染结果。
 3. [analytics.ts](./src/application/analytics.ts) 按 [QueryState](./src/domain/query-state.ts) 合并条件，校验指标、权限和澄清状态。仅在真实查数成功后更新上一次成功条件。
 4. [应用层的数据接口](./src/application/analytics-data.ts) 只需要客户查找和按业务条件执行查询。[Cube 适配层](./src/infrastructure/cube/analytics-data.ts) 负责对接 Catalog 成员、查找客户和转换返回表格。[query-plan.ts](./src/infrastructure/cube/query-plan.ts) 构建 Cube 请求，包含开始日，从结束日零点起排除。[client.ts](./src/infrastructure/cube/client.ts) 统一处理鉴权、等待、超时和取消。
+
+## 第 3 阶段 · 销售分析与评测
+
+在阶段 1 的服务已经启动后导入首批样本。脚本可以重复执行，数据写入 PostgreSQL 的 `sales` schema。销售 Catalog 存在 `catalog/sales.json`，销售终端会话存在 `.pi-local/sales/sessions/`。
+
+~~~powershell
+npm run sales:setup
+docker compose --env-file .env -f deploy/compose.yaml restart cube
+docker compose --env-file .env -f deploy/compose.yaml up -d --no-deps --wait cube
+npm run catalog:sales
+~~~
+
+用下面的命令将业务时钟固定到 2026 年 11 月 30 日，方便复现样本。退出终端后可以清除环境变量，恢复实时日期。
+
+~~~powershell
+$env:ANALYTICS_FIXED_NOW = '2026-11-30T12:00:00Z'
+npm run ask:sales
+$env:ANALYTICS_FIXED_NOW = $null
+~~~
+
+| 输入 | 2026 年 10 月的结果 |
+| --- | --- |
+| 上个月华东销售总额排名前五的商品有哪些？ | 显示器 520 元、键盘 300 元、鼠标 300 元、耳机 180 元、扩展坞 120 元 |
+| 只看华南。 | 耳机 410 元、鼠标 325 元、显示器 260 元、充电器 150 元、扩展坞 100 元 |
+| 找出上个月销售总额最低的地区，再列出该地区销售总额最高的前五种商品。 | 先查到华北 305 元，再列出摄像头 120 元、显示器 90 元、键盘 50 元、耳机 30 元、鼠标 10 元 |
+
+[Cube 销售模型](./cube/model/cubes/sales_items.yml) 定义金额公式和关联，[销售 Catalog](./config/catalog.sales.zh-CN.json) 配置可查的指标、分组和区域别名。应用层校验工具参数、管理追问条件，并把第一步查到的区域 ID 交给第二步。商品销售额并列时按商品 ID 升序，区域汇总缺省按区域 ID 升序。每轮最多调用八次工具。查数最多返回 100 行，指定时间范围最多 366 天，Pi 运行和两步查询共用 30 秒上限。每条数据库语句仍由 Cube 的数据库超时配置约束。
+
+~~~powershell
+npm run verify:stage3
+npm run verify:stage3 -- --live
+~~~
+
+第一条命令用固定模型验证查询链路、错误停止与恢复。第二条命令用同一个 DeepSeek 模型分别在关闭和开启 Few-shot 的情况下跑相同题目。两条命令都会用[独立 PostgreSQL SQL](./scripts/verification/stage3-postgres.mjs)核对实际金额、结果行和排序，单独记录指标匹配、澄清、拒绝及耗时。报告分别存入 `.pi-local/stage3-verification.json` 和 `.pi-local/stage3-live.json`。真实模型报告会保留失败用例，便于对照和复盘。
+
+[示例文件](./config/sales-exemplars.json)保留已对账的过滤、趋势、排名和比较案例。按问题关键词选择，每种类型最多注入一条，发给模型的内容只有示例问题和工具参数。练习时如果要关闭示例，在启动前将 `ANALYTICS_FEW_SHOT` 设为 `0`。交互追踪存入 `.pi-local/sales/traces.jsonl`，按 `traceId` 查看原问题、目录版本、工具调用和 Cube 请求号。
 
 ## 本地版本
 

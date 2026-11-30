@@ -21,6 +21,7 @@ const dimensionSchema = Type.Object({
   filterMember: nonBlank,
   members: Type.Array(Type.Object({ member: nonBlank, type: nonBlank }), { minItems: 1, uniqueItems: true }),
   granularities: Type.Array(Type.Union(granularities.map((unit) => Type.Literal(unit))), { uniqueItems: true }),
+  values: Type.Optional(Type.Array(Type.Object({ id: nonBlank, label: nonBlank, aliases: distinctStrings }), { minItems: 1 })),
 });
 const metricSchema = Type.Object({
   id: nonBlank,
@@ -86,6 +87,9 @@ export function buildCatalog(config: unknown, metadata: unknown) {
   uniqueById(config.metrics);
 
   for (const dimension of config.dimensions) {
+    if (dimension.values && new Set(dimension.values.map(({ id }) => id)).size !== dimension.values.length) {
+      throw new Error("Catalog 维度配置含重复的 values ID：" + dimension.id);
+    }
     const declared = new Map(dimension.members.map(({ member, type }) => [member, type]));
     const mapped = [...dimension.groupMembers, dimension.filterMember];
     if (mapped.some((member) => !declared.has(member))) {

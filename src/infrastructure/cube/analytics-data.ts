@@ -23,7 +23,9 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
     timezone: snapshot.timezone,
     metrics: snapshot.metrics.map(({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags }) =>
       ({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags })),
-    dimensions: snapshot.dimensions.map(({ id, title, aliases, granularities }) => ({ id, title, aliases, granularities })),
+    dimensions: snapshot.dimensions.map(({ id, title, aliases, granularities, values }) => ({
+      id, title, aliases, granularities, ...(values ? { values } : {}),
+    })),
   };
   const customer = snapshot.dimensions.find(({ id }) => id === "customer");
   const customerId = customer?.filterMember;
@@ -56,7 +58,14 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
           const dimension = snapshot.dimensions.find(({ groupMembers }) => groupMembers.includes(source))!;
           if (source === customerId) return { source, key: "customer.id", title: "客户 ID" };
           if (source === customerName) return { source, key: "customer.name", title: dimension.title };
-          return { source, key: dimension.id + "." + (dimension.groupMembers.indexOf(source) + 1), title: dimension.title };
+          const position = dimension.groupMembers.indexOf(source);
+          if (["region", "product"].includes(dimension.id) && position < 2) {
+            return {
+              source, key: dimension.id + (position === 0 ? ".id" : ".name"),
+              title: dimension.title + (position === 0 ? " ID" : ""),
+            };
+          }
+          return { source, key: dimension.id + "." + (position + 1), title: dimension.title };
         }),
         ...(query.timeDimensions ?? []).map(({ dimension, granularity }) =>
           ({ source: dimension + "." + granularity, key: "order_date", title: "下单时间" })),

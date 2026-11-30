@@ -1,13 +1,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { Analytics, AnalyticsState } from "../../application/analytics.ts";
-import { maxRows } from "../../domain/query-state.ts";
+import { maxRows, salesTurnTimeoutMs } from "../../domain/query-state.ts";
 
 const tools = ["cube_search", "cube_ask", "cube_query"];
 const stateEntry = "analytics-query-state";
 const text = Type.String({ minLength: 1, maxLength: 120 });
 const date = Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" });
 const direction = Type.Union([Type.Literal("asc"), Type.Literal("desc")]);
+const timeInput = Type.Union([
+  Type.Object({ month: Type.String({ pattern: "^(last|\\d{4}-\\d{2})$" }) }, { additionalProperties: false }),
+  Type.Object({ start: date, endExclusive: date }, { additionalProperties: false }),
+]);
 const queryFields = {
   mode: Type.Union([Type.Literal("new"), Type.Literal("followup")]),
   metric: Type.Optional(text),
@@ -15,15 +19,24 @@ const queryFields = {
   customer: Type.Optional(Type.Union([text, Type.Null()], {
     description: "传用户原话中的客户姓名或明确说出的客户 ID。只看张三传 张三。清空筛选传 null。",
   })),
-  time: Type.Optional(Type.Union([
-    Type.Object({ month: Type.String({ pattern: "^(last|\\d{4}-\\d{2})$" }) }, { additionalProperties: false }),
-    Type.Object({ start: date, endExclusive: date }, { additionalProperties: false }),
-    Type.Null(),
-  ])),
+  time: Type.Optional(Type.Union([timeInput, Type.Null()])),
   granularity: Type.Optional(Type.Union([text, Type.Null()])),
   sort: Type.Optional(Type.Union([Type.Object({ field: text, direction }, { additionalProperties: false }), Type.Null()])),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: maxRows })),
 };
+const salesQueryFields = {
+  ...queryFields,
+  region: Type.Optional(Type.Union([text, Type.Null()], { description: "销售区域使用用户提到的名称或目录 ID，清空传 null。" })),
+};
+const salesPlan = Type.Object({
+  plan: Type.Object({
+    kind: Type.Literal("lowest_region_products"),
+    metric: text,
+    time: timeInput,
+    limit: Type.Integer({ minimum: 1, maximum: maxRows }),
+  }, { additionalProperties: false }),
+}, { additionalProperties: false });
+const terminalErrors = new Set(["FORBIDDEN", "TURN_LIMIT", "TIME_LIMIT", "CLARIFICATION_REQUIRED", "NO_REGION_RESULT"]);
 
 type QueryOutcome = Awaited<ReturnType<Analytics["query"]>>;
 
@@ -51,20 +64,33 @@ function renderOutcome(result: QueryOutcome) {
   const time = result.state.time ? result.state.time.start + " 至 " + result.state.time.endExclusive + " 前"
     : "全部时间";
   return [
+    ...(result.steps ? ["最低区域 " + element(result.steps[0].rows[0]?.["region.name"])
+      + "，" + result.metric.title + " " + element(result.steps[0].rows[0]?.[result.metric.id])] : []),
     table,
     ...(hasNoAmount ? ["当前条件下没有可汇总的金额。"] : []),
     "口径 " + result.metric.definition + "（" + result.metric.unit + "）",
     "时间 " + time + "（" + result.timezone + "）",
     ...(result.state.customer ? ["客户 ID " + result.state.customer] : []),
+    ...(result.regionLabel ? ["区域 " + result.regionLabel] : []),
     ...(result.truncated ? ["结果已截断，显示前 " + result.rows.length + " 行。"] : []),
     "请求号 " + result.requestId,
   ].join("\n");
 }
 
-export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
+export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, sales = false) {
   let saved = "";
   let toolCalls = 0;
   let reminded = false;
+  if (sales) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    pi.on("agent_start", (_event, ctx) => {
+      timer ??= setTimeout(() => ctx.abort(), salesTurnTimeoutMs).unref();
+    });
+    pi.on("agent_settled", () => {
+      clearTimeout(timer);
+      timer = undefined;
+    });
+  }
   function persist() {
     const snapshot = analytics.getState();
     const serialized = JSON.stringify(snapshot);
@@ -150,7 +176,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
     return {
       content: [{ type: "text" as const, text: renderOutcome(outcome) }],
       details: outcome,
-      terminate: outcome.kind !== "error" || outcome.code === "FORBIDDEN" || outcome.code === "TURN_LIMIT",
+      terminate: outcome.kind !== "error" || terminalErrors.has(outcome.code) || (sales && outcome.code === "UNKNOWN_METRIC"),
       ...(outcome.kind === "error" ? { isError: true } : {}),
     };
   }
@@ -158,10 +184,10 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
   pi.registerTool({
     name: "cube_search",
     label: "搜索指标与维度",
-    description: "按名称搜索业务指标、维度或客户候选。确认指标后再查维度与客户。无匹配时不可编造。",
+    description: "按名称搜索业务指标、维度或筛选项。确认指标后再查维度与筛选项。无匹配时不可编造。",
     parameters: Type.Object({
       term: text,
-      kind: Type.Optional(Type.Union([Type.Literal("metric"), Type.Literal("dimension"), Type.Literal("customer")])),
+      kind: Type.Optional(Type.Union([Type.Literal("metric"), Type.Literal("dimension"), Type.Literal("customer"), Type.Literal("region")])),
       metric: Type.Optional(text),
     }, { additionalProperties: false }),
     async execute(_id, { term, kind, metric }, signal) {
@@ -169,7 +195,8 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
       return {
         content: [{ type: "text", text: result.message ?? JSON.stringify(result) }],
         details: result,
-        ...(result.kind === "error" && result.code === "FORBIDDEN" ? { terminate: true, isError: true } : {}),
+        ...(result.kind === "error" && (result.code === "FORBIDDEN" || (sales && result.code === "UNKNOWN_METRIC"))
+          ? { terminate: true, isError: true } : {}),
       };
     },
   });
@@ -178,8 +205,8 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
     label: "确认查询条件",
     description: "按用户原问题提交完整查询草稿，程序确认歧义并生成可选项；等待用户下一条消息。",
     parameters: Type.Object({
-      ...queryFields,
-      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time"), Type.Literal("granularity")]),
+      ...(sales ? salesQueryFields : queryFields),
+      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time"), Type.Literal("granularity"), Type.Literal("region")]),
     }, { additionalProperties: false }),
     async execute(_id, { field, ...draft }, signal) {
       return finish(await analytics.ask(draft, field, signal));
@@ -189,9 +216,11 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
     name: "cube_query",
     label: "执行问数",
     description: "提交业务查询条件。新题用 new，追问用 followup，省略的字段继承，null 清除。月份用 YYYY-MM 或 last，日期结束端不包含。按下单时间分组时提供 granularity。",
-    parameters: Type.Object(queryFields, { additionalProperties: false }),
+    parameters: sales
+      ? Type.Union([Type.Object(salesQueryFields, { additionalProperties: false }), salesPlan])
+      : Type.Object(queryFields, { additionalProperties: false }),
     async execute(_id, draft, signal) {
-      return finish(await analytics.query(draft, signal));
+      return finish(await ("plan" in draft ? analytics.runPlan(draft.plan, signal) : analytics.query(draft, signal)));
     },
   });
 }

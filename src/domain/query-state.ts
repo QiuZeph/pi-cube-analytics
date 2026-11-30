@@ -6,6 +6,7 @@ export type QueryPatch = {
   metric?: string;
   groupBy?: string[];
   customer?: string | null;
+  region?: string | null;
   time?: TimeInput | null;
   granularity?: string | null;
   sort?: Sort | null;
@@ -15,6 +16,7 @@ export type QueryState = {
   metric: string;
   groupBy: string[];
   customer?: string;
+  region?: string;
   time?: DateRange;
   granularity?: string;
   sort?: Sort;
@@ -22,8 +24,18 @@ export type QueryState = {
 };
 
 export const maxRows = 100;
+export const maxSalesDays = 366;
+export const salesTurnTimeoutMs = 30000;
 
-type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE";
+export type SalesPlan = {
+  kind: "lowest_region_products";
+  metric: string;
+  time: TimeInput;
+  limit: number;
+};
+
+type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE"
+  | "TIME_LIMIT" | "CLARIFICATION_REQUIRED" | "NO_REGION_RESULT";
 export type RepairField = Exclude<keyof QueryPatch, "mode" | "metric">;
 export type ServerCancellation = "acknowledged" | "not_found" | "unconfirmed";
 

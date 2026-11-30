@@ -10,9 +10,11 @@ export type Metric = {
   accessTags: string[];
 };
 
+export type DimensionValue = { id: string; label: string; aliases: string[] };
+
 export type AnalyticsCatalog = {
   version: string;
   timezone: string;
   metrics: Metric[];
-  dimensions: { id: string; title: string; aliases: string[]; granularities: string[] }[];
+  dimensions: { id: string; title: string; aliases: string[]; granularities: string[]; values?: DimensionValue[] }[];
 };

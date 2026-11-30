@@ -1,0 +1,143 @@
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const toolNames = new Set(["cube_search", "cube_ask", "cube_query"]);
+type Candidate = { id: string; label?: string; title?: string };
+type TraceContext = { originalQuestion?: string; authorizedCandidates?: readonly Candidate[]; fewShotIds?: readonly string[] };
+type QueryReceipt = { requestId: string; step?: string; scope?: unknown };
+type Fields = Record<string, unknown>;
+
+function fields(value: unknown): Fields {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Fields : {};
+}
+
+function selectFields(value: unknown, keys: string[]): Fields | undefined {
+  const source = fields(value);
+  const entries = keys.flatMap((key) => typeof source[key] === "string" || typeof source[key] === "number"
+    || source[key] === null ? [[key, source[key]]] : []);
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function strings(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined;
+}
+
+function scopeOf(value: unknown) {
+  if (!value || typeof value !== "object") return undefined;
+  const scope = fields(value);
+  return {
+    ...selectFields(scope, ["mode", "metric", "customer", "region", "granularity", "limit", "kind", "field", "workflow"]),
+    groupBy: strings(scope.groupBy),
+    time: scope.time === null ? null : selectFields(scope.time, ["month", "start", "endExclusive"]),
+    sort: scope.sort === null ? null : selectFields(scope.sort, ["field", "direction"]),
+  };
+}
+
+function queryOf(value: unknown) {
+  if (!value || typeof value !== "object") return undefined;
+  const query = fields(value);
+  return {
+    ...selectFields(query, ["limit", "timezone"]),
+    measures: strings(query.measures),
+    dimensions: strings(query.dimensions),
+    timeDimensions: Array.isArray(query.timeDimensions)
+      ? query.timeDimensions.map((item) => selectFields(item, ["dimension", "granularity"])) : undefined,
+    filters: Array.isArray(query.filters) ? query.filters.map((item) => ({
+      ...selectFields(item, ["member", "operator"]), values: strings(fields(item).values),
+    })) : undefined,
+    order: query.order ? Object.fromEntries(Object.entries(fields(query.order))
+      .filter(([field, direction]) => /^[a-z][a-z0-9_.]*$/iu.test(field) && (direction === "asc" || direction === "desc"))) : undefined,
+  };
+}
+
+function candidatesOf(value: unknown) {
+  return Array.isArray(value) ? value.flatMap((item) => {
+    const { id, label, title } = fields(item);
+    return typeof id === "string" ? [{ id, label: typeof label === "string" ? label : typeof title === "string" ? title : undefined }] : [];
+  }) : undefined;
+}
+
+function stepsOf(value: unknown) {
+  return Array.isArray(value) ? value.map((item) => {
+    const step = fields(item);
+    const rows = Array.isArray(step.rows) ? step.rows : undefined;
+    const region = step.id === "lowest_region" ? fields(rows?.[0])["region.id"] : step.confirmedRegion;
+    return {
+      ...selectFields(step, ["id", "requestId", "dependsOn"]),
+      scope: scopeOf(step.state),
+      confirmedRegion: typeof region === "string" ? region : undefined,
+      rowCount: rows?.length,
+      query: queryOf(step.query),
+    };
+  }) : undefined;
+}
+
+export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion: string, logPath: string) {
+  function start(question: string) {
+    return {
+      traceId: randomUUID(), timestamp: new Date().toISOString(), started: performance.now(),
+      catalogVersion, question, originalQuestion: question,
+      authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[],
+      queries: [] as QueryReceipt[], tools: [] as Fields[], modelTurns: [] as Fields[],
+      turnIndex: undefined as number | undefined,
+      scopeByCallId: new Map<string, ReturnType<typeof scopeOf>>(),
+    };
+  }
+
+  let current: ReturnType<typeof start> | undefined;
+  pi.on("before_agent_start", (event) => {
+    current = event.messageType === "user" ? start(event.prompt) : undefined;
+  });
+  pi.on("turn_start", (event) => {
+    if (current) current.turnIndex = event.turnIndex;
+  });
+  pi.on("message_end", ({ message }) => {
+    if (!current || message.role !== "assistant") return;
+    const { provider, model, responseModel, responseId, stopReason, durationMs } = message;
+    current.modelTurns.push({ turnIndex: current.turnIndex, provider, model, responseModel, responseId, stopReason, durationMs });
+  });
+  pi.on("tool_execution_start", ({ toolCallId, toolName, args }) => {
+    if (toolNames.has(toolName)) current?.scopeByCallId.set(toolCallId, scopeOf(args));
+  });
+  pi.on("tool_execution_end", ({ toolCallId, toolName, result, durationMs, isError }) => {
+    if (!current || !toolNames.has(toolName)) return;
+    const details = fields(fields(result).details);
+    const receipt = current.queries.find(({ requestId }) => requestId === details.requestId);
+    current.tools.push({
+      turnIndex: current.turnIndex, toolCallId, toolName, durationMs,
+      status: typeof details.kind === "string" ? details.kind : isError ? "error" : "completed",
+      errorCode: typeof details.code === "string" ? details.code : isError ? "TOOL_ERROR" : undefined,
+      requestId: receipt?.requestId, step: receipt?.step,
+      scope: scopeOf(details.state) ?? receipt?.scope ?? current.scopeByCallId.get(toolCallId),
+      candidates: candidatesOf(details.options ?? details.candidates),
+      query: queryOf(details.query), steps: stepsOf(details.steps),
+      rowCount: Array.isArray(details.rows) ? details.rows.length : undefined,
+    });
+    current.scopeByCallId.delete(toolCallId);
+  });
+  pi.on("agent_settled", async ({ aborted }) => {
+    if (!current) return;
+    const { started, scopeByCallId: _scopes, turnIndex: _turnIndex, ...trace } = current;
+    current = undefined;
+    const record = {
+      ...trace, aborted, durationMs: performance.now() - started, queryCount: trace.queries.length,
+      requestIds: [...new Set(trace.queries.map(({ requestId }) => requestId))],
+    };
+    await mkdir(dirname(logPath), { recursive: true });
+    await appendFile(logPath, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 0o600 });
+  });
+
+  return {
+    setContext({ originalQuestion, authorizedCandidates, fewShotIds }: TraceContext) {
+      if (!current) return;
+      if (originalQuestion !== undefined) current.originalQuestion = originalQuestion;
+      if (authorizedCandidates) current.authorizedCandidates = candidatesOf(authorizedCandidates) ?? [];
+      if (fewShotIds) current.fewShotIds = [...fewShotIds];
+    },
+    recordQuery({ requestId, step, scope }: QueryReceipt) {
+      current?.queries.push({ requestId, step, scope: scopeOf(scope) });
+    },
+  };
+}

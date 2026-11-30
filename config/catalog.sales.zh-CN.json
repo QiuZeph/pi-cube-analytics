@@ -1,0 +1,65 @@
+{
+  "timezone": "Asia/Shanghai",
+  "metrics": [
+    {
+      "id": "gross_revenue",
+      "member": "sales_items.gross_revenue",
+      "aliases": ["销售总额", "销售额", "收入", "营收"],
+      "unit": "CNY",
+      "allowedGroupBy": ["product", "region", "order_date"],
+      "allowedFilters": ["region", "order_date"],
+      "requiredFilters": [],
+      "accessTags": ["sales"]
+    },
+    {
+      "id": "net_revenue",
+      "member": "sales_items.net_revenue",
+      "aliases": ["净收入", "净销售额", "收入"],
+      "unit": "CNY",
+      "allowedGroupBy": ["product", "region", "order_date"],
+      "allowedFilters": ["region", "order_date"],
+      "requiredFilters": [],
+      "accessTags": ["sales"]
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "order_date",
+      "title": "下单时间",
+      "aliases": ["日期", "下单时间", "下单日期"],
+      "groupMembers": ["sales_orders.order_date"],
+      "filterMember": "sales_orders.order_date",
+      "members": [{ "member": "sales_orders.order_date", "type": "time" }],
+      "granularities": ["day", "week", "month", "quarter", "year"]
+    },
+    {
+      "id": "product",
+      "title": "商品",
+      "aliases": ["商品", "产品", "商品名称", "产品名称"],
+      "groupMembers": ["sales_products.product_id", "sales_products.product_name"],
+      "filterMember": "sales_products.product_id",
+      "members": [
+        { "member": "sales_products.product_id", "type": "string" },
+        { "member": "sales_products.product_name", "type": "string" }
+      ],
+      "granularities": []
+    },
+    {
+      "id": "region",
+      "title": "区域",
+      "aliases": ["区域", "地区", "销售区域", "大区"],
+      "groupMembers": ["sales_orders.region_id", "sales_regions.region_name"],
+      "filterMember": "sales_orders.region_id",
+      "members": [
+        { "member": "sales_orders.region_id", "type": "string" },
+        { "member": "sales_regions.region_name", "type": "string" }
+      ],
+      "granularities": [],
+      "values": [
+        { "id": "east", "label": "华东", "aliases": ["华东区", "华东大区"] },
+        { "id": "south", "label": "华南", "aliases": ["华南区", "华南大区"] },
+        { "id": "north", "label": "华北", "aliases": ["华北区", "华北大区"] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+[
+  {
+    "id": "north-october-gross-total",
+    "pattern": "filter",
+    "keywords": ["筛选", "限定", "仅查", "单看", "全区", "合计"],
+    "turns": [
+      {
+        "question": "单看华北全区，2026 年 10 月的销售总额是多少？",
+        "query": { "mode": "new", "metric": "gross_revenue", "region": "north", "time": { "month": "2026-10" } },
+        "evidence": { "columns": ["gross_revenue"], "rows": [["305"]] }
+      }
+    ]
+  },
+  {
+    "id": "north-october-net-month",
+    "pattern": "trend",
+    "keywords": ["按月", "每月", "逐月", "趋势", "走势", "下单时间", "月度"],
+    "turns": [
+      {
+        "question": "给我一行华北 2026 年 10 月的月度净销售额。",
+        "query": { "mode": "new", "metric": "net_revenue", "groupBy": ["order_date"], "region": "north", "time": { "month": "2026-10" }, "granularity": "month" },
+        "evidence": { "columns": ["order_date", "net_revenue"], "rows": [["2026-10-01T00:00:00.000", "290"]] }
+      }
+    ]
+  },
+  {
+    "id": "south-october-product-ranking",
+    "pattern": "ranking",
+    "keywords": ["榜首", "排行", "排名", "前三", "前五", "前十", "最高", "top"],
+    "turns": [
+      {
+        "question": "给我华南 2026 年 10 月销售总额排在最前面的三件商品。",
+        "query": { "mode": "new", "metric": "gross_revenue", "groupBy": ["product"], "region": "south", "time": { "month": "2026-10" }, "sort": { "field": "gross_revenue", "direction": "desc" }, "limit": 3 },
+        "evidence": { "columns": ["product.id", "product.name", "gross_revenue"], "rows": [["p04", "耳机", "410"], ["p02", "鼠标", "325"], ["p03", "显示器", "260"]] }
+      }
+    ]
+  },
+  {
+    "id": "south-to-east-october-gross-comparison",
+    "pattern": "comparison",
+    "keywords": ["对照", "对比", "相比", "换到", "换成", "改看", "只改", "只看"],
+    "turns": [
+      {
+        "question": "以华南 2026 年 10 月的销售总额为基准，先给出这个总额。",
+        "query": { "mode": "new", "metric": "gross_revenue", "region": "south", "time": { "month": "2026-10" } },
+        "evidence": { "columns": ["gross_revenue"], "rows": [["1400"]] }
+      },
+      {
+        "question": "把地区换到华东，其他条件照旧，取同口径的总额做对照。",
+        "query": { "mode": "followup", "region": "east" },
+        "evidence": { "columns": ["gross_revenue"], "rows": [["1585"]] }
+      }
+    ]
+  }
+]

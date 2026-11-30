@@ -1,0 +1,11 @@
+cubes:
+  - name: sales_regions
+    sql_table: sales.regions
+    dimensions:
+      - name: region_id
+        sql: region_id
+        type: string
+        primary_key: true
+      - name: region_name
+        sql: region_name
+        type: string
