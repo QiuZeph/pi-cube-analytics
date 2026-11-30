@@ -1,29 +1,46 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import config from "../config/catalog.zh-CN.json" with { type: "json" };
+import { createAnalytics } from "../src/application/analytics.ts";
 
-const moduleUrl = new URL("../src/application/analytics.ts", import.meta.url);
+const metricDefaults = {
+  definition: "测试口径", unit: "CNY", accessTags: ["sales"],
+  allowedGroupBy: ["customer", "order_date"], allowedFilters: ["customer", "order_date"], requiredFilters: [],
+};
 const catalog = {
-  ...config,
   version: "test",
-  metrics: config.metrics.map((metric) => ({ ...metric, title: metric.aliases[0], definition: "测试口径" })),
+  timezone: "Asia/Shanghai",
+  metrics: [
+    { ...metricDefaults, id: "gross_revenue", title: "销售总额", aliases: ["销售总额", "收入"] },
+    { ...metricDefaults, id: "net_revenue", title: "净收入", aliases: ["净收入", "收入"] },
+  ],
+  dimensions: [
+    { id: "customer", title: "客户", aliases: ["客户"], granularities: [] },
+    { id: "order_date", title: "下单时间", aliases: ["日期"], granularities: ["day", "month"] },
+  ],
 };
 
-async function setup({ accessTags = ["sales"], load } = {}) {
-  const { createAnalytics } = await import(moduleUrl);
+function setup({ accessTags = ["sales"], execute, lookupCustomers } = {}) {
   const requests = [];
+  const lookups = [];
   const app = createAnalytics({
     catalog, accessTags, now: () => new Date("2026-11-30T12:00:00Z"),
-    async load(query, options) {
-      requests.push(query);
-      if (load) return load(query, options);
-      if (query.measures.length === 0) {
-        return [{ "customers.customer_id": "101", "customers.customer_name": "张三" }];
-      }
-      return [{ [query.measures[0]]: "9007199254740993.01" }];
+    data: {
+      async lookupCustomers(term) {
+        lookups.push(term);
+        return lookupCustomers?.(term) ?? [{ id: "101", label: "张三（101）" }];
+      },
+      async execute(state, options) {
+        requests.push(state);
+        if (execute) return execute(state, options);
+        return {
+          columns: [{ key: state.metric, title: state.metric }],
+          rows: [{ [state.metric]: "9007199254740993.01" }],
+          truncated: false,
+        };
+      },
     },
   });
-  return { app, requests };
+  return { app, requests, lookups };
 }
 
 test("待澄清时拦截查数，用户确认后恢复原分组并保留金额精度", async () => {
@@ -37,9 +54,9 @@ test("待澄清时拦截查数，用户确认后恢复原分组并保留金额�
   app.beginTurn("净收入");
   const result = await app.query({ mode: "new", metric: "gross_revenue" });
   assert.equal(result.kind, "result");
-  assert.deepEqual(requests[0].dimensions, ["customers.customer_id", "customers.customer_name"]);
-  assert.deepEqual(requests[0].measures, ["orders.net_revenue"]);
-  assert.equal(result.rows[0]["orders.net_revenue"], "9007199254740993.01");
+  assert.deepEqual(requests[0].groupBy, ["customer"]);
+  assert.equal(requests[0].metric, "net_revenue");
+  assert.equal(result.rows[0].net_revenue, "9007199254740993.01");
 });
 
 test("搜索发现歧义后不可猜指标，显式新问题会清掉待澄清草稿", async () => {
@@ -78,7 +95,7 @@ test("兜底澄清保留原问题，重建的范围要经用户确认才查数",
   assert.equal(result.kind, "result");
   assert.deepEqual(result.state.groupBy, ["customer"]);
   assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
-  assert.deepEqual(requests[0].measures, ["orders.net_revenue"]);
+  assert.equal(requests[0].metric, "net_revenue");
 });
 
 test("口径确认后能修正出错字段，并保留原分组和已确认指标", async () => {
@@ -96,7 +113,7 @@ test("口径确认后能修正出错字段，并保留原分组和已确认指�
   assert.equal(result.kind, "result");
   assert.deepEqual(result.state.groupBy, ["customer"]);
   assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
-  assert.deepEqual(requests[0].measures, ["orders.net_revenue"]);
+  assert.equal(requests[0].metric, "net_revenue");
 });
 
 test("追问合并日期和客户，支持清空筛选和切回旧分支", async () => {
@@ -106,47 +123,46 @@ test("追问合并日期和客户，支持清空筛选和切回旧分支", async
   const original = app.getState();
   app.beginTurn("只看张三");
   await app.query({ mode: "followup", customer: "张三" });
-  assert.equal(requests.at(-1).filters[0].values[0], "101");
+  assert.equal(requests.at(-1).customer, "101");
   app.beginTurn("只看上个月");
   await app.query({ mode: "followup", time: { month: "last" } });
-  assert.deepEqual(requests.at(-1).filters, [
-    { member: "customers.customer_id", operator: "equals", values: ["101"] },
-    { member: "orders.order_date", operator: "afterOrOnDate", values: ["2026-10-01T00:00:00.000"] },
-    { member: "orders.order_date", operator: "beforeDate", values: ["2026-11-01T00:00:00.000"] },
-  ]);
+  assert.equal(requests.at(-1).customer, "101");
+  assert.deepEqual(requests.at(-1).time, { start: "2026-10-01", endExclusive: "2026-11-01" });
   app.beginTurn("去掉客户筛选");
   await app.query({ mode: "followup", customer: null });
-  assert.equal(requests.at(-1).filters.length, 2);
+  assert.equal(requests.at(-1).customer, undefined);
+  assert.deepEqual(requests.at(-1).time, { start: "2026-10-01", endExclusive: "2026-11-01" });
   app.restore(original);
   app.beginTurn("按客户拆分");
   await app.query({ mode: "followup", groupBy: ["customer"] });
-  assert.equal(requests.at(-1).filters, undefined);
+  assert.equal(requests.at(-1).time, undefined);
+  assert.equal(requests.at(-1).customer, undefined);
   app.beginTurn("销售总额");
   await app.query({ mode: "new", metric: "gross_revenue" });
-  assert.equal(requests.at(-1).dimensions, undefined);
+  assert.deepEqual(requests.at(-1).groupBy, []);
 });
 
 test("明确清除分组或时间粒度都会移除时间分组", async () => {
   const { app, requests } = await setup();
   app.beginTurn("按月看净收入");
   await app.query({ mode: "new", metric: "net_revenue", granularity: "month" });
-  assert.equal(requests.at(-1).timeDimensions[0].granularity, "month");
+  assert.equal(requests.at(-1).granularity, "month");
   app.beginTurn("取消粒度");
   await app.query({ mode: "followup", granularity: null });
-  assert.equal(requests.at(-1).timeDimensions, undefined);
+  assert.equal(requests.at(-1).granularity, undefined);
+  assert.deepEqual(requests.at(-1).groupBy, []);
   app.beginTurn("继续按月");
   await app.query({ mode: "followup", granularity: "month" });
   app.beginTurn("不要分组");
   await app.query({ mode: "followup", groupBy: [] });
-  assert.equal(requests.at(-1).timeDimensions, undefined);
+  assert.equal(requests.at(-1).granularity, undefined);
+  assert.deepEqual(requests.at(-1).groupBy, []);
 });
 
 test("同名客户只接受真实用户选择，取消后保留上次成功状态", async () => {
-  const { app, requests } = await setup({ load(query) {
-    if (query.measures.length) return [];
-    const filter = query.filters[0];
-    return [101, 103].filter((id) => filter.member !== "customers.customer_id" || filter.values[0] === String(id))
-      .map((id) => ({ "customers.customer_id": id, "customers.customer_name": "张三" }));
+  const { app, requests, lookups } = await setup({ lookupCustomers(term) {
+    return ["101", "103"].filter((id) => term === "张三" || term === id)
+      .map((id) => ({ id, label: "张三（" + id + "）" }));
   } });
   app.beginTurn("净收入");
   await app.query({ mode: "new", metric: "net_revenue" });
@@ -155,13 +171,14 @@ test("同名客户只接受真实用户选择，取消后保留上次成功状�
   const forged = await app.query({ mode: "followup", customer: "103" });
   assert.equal(forged.code, "INVALID_INPUT");
   assert.equal(requests.length, 1);
+  assert.deepEqual(lookups, []);
   const ask = await app.ask({ mode: "followup", customer: "张三" }, "customer");
   assert.equal(ask.kind, "clarification");
   assert.deepEqual(ask.options.map(({ id }) => id), ["101", "103"]);
   assert.equal((await app.query({ mode: "followup", customer: "103" })).kind, "clarification");
   app.beginTurn("取消");
   assert.equal((await app.query({ mode: "followup" })).kind, "cancelled");
-  assert.equal(requests.filter((query) => query.measures.length).length, 1);
+  assert.equal(requests.length, 1);
   assert.deepEqual(app.getState().last, previous);
   app.beginTurn("只看张三");
   await app.ask({ mode: "followup", customer: "张三" }, "customer");
@@ -176,9 +193,9 @@ test("未知指标、授权不足、日期无效和在途取消都不会污染�
   denied.app.beginTurn("净收入");
   assert.equal((await denied.app.query({ mode: "new", metric: "net_revenue" })).code, "FORBIDDEN");
   assert.equal(denied.requests.length, 0);
-  const { app, requests } = await setup({ load: async (_query, { signal }) => {
+  const { app, requests } = await setup({ execute: async (_state, { signal }) => {
     await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-    return [{ "orders.net_revenue": "90" }];
+    return { columns: [{ key: "net_revenue", title: "净收入" }], rows: [{ net_revenue: "90" }], truncated: false };
   } });
   app.beginTurn("不存在的指标");
   assert.equal((await app.query({ mode: "new", metric: "missing" })).code, "UNKNOWN_METRIC");

@@ -77,6 +77,13 @@ function values(calls, expected, verify) {
   verify?.(result);
 }
 
+function customerAmounts(result, expected) {
+  const amount = result.columns.at(-1).key;
+  const rows = result.rows.map((row) => [String(row["customer.id"]), row["customer.name"], row[amount]])
+    .sort((left, right) => left[0].localeCompare(right[0]));
+  assert.deepEqual(rows, expected);
+}
+
 const deadline = setTimeout(() => {
   console.error("阶段二验收超时");
   child.stdin.end();
@@ -89,13 +96,19 @@ try {
   assert.ok(first.some(({ result }) => result?.kind === "clarification"), "系统应要求确认收入口径");
   assert.ok(!first.some(({ result }) => result?.kind === "result"), "待确认时不可查数");
   if (!live) assert.ok(first.some(({ tool, isError, executed }) => tool === "cube_query" && isError && !executed), "同批次查数应被拦截");
-  values(await ask("净收入"), ["170.00", "55.00"], (result) => assert.deepEqual(result.state.groupBy, ["customer"]));
+  values(await ask("净收入"), ["170.00", "55.00"], (result) => {
+    assert.deepEqual(result.state.groupBy, ["customer"]);
+    customerAmounts(result, [["101", "张三", "170.00"], ["102", "李四", "55.00"]]);
+  });
   values(await ask("只看张三"), ["170.00"], (result) => assert.equal(result.state.customer, "101"));
   values(await ask("只看 2026 年 10 月"), ["90.00"], (result) => {
     assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
     assert.ok(result.query.filters.some(({ operator }) => operator === "beforeDate"));
   });
-  values(await ask("去掉客户筛选"), ["90.00", "55.00"], (result) => assert.equal(result.state.customer, undefined));
+  values(await ask("去掉客户筛选"), ["90.00", "55.00"], (result) => {
+    assert.equal(result.state.customer, undefined);
+    customerAmounts(result, [["101", "张三", "90.00"], ["102", "李四", "55.00"]]);
+  });
   values(await ask("新问题，销售总额是多少"), ["240.00"], (result) => assert.equal(result.state.time, undefined));
   if (!live) {
     assert.ok((await ask("查一个不存在的指标")).some(({ result }) => result?.code === "UNKNOWN_METRIC"));

@@ -1,28 +1,21 @@
 import { randomUUID } from "node:crypto";
+import type { AnalyticsCatalog, Metric } from "../domain/analytics-catalog.ts";
 import { maxRows, normalize, QueryError, resolveRange, type QueryPatch, type QueryState, type RepairField } from "../domain/query-state.ts";
-import { buildQueryPlan } from "../infrastructure/cube/query-plan.ts";
-import type { Catalog } from "../infrastructure/cube/catalog.ts";
-import type { CubeQuery } from "../infrastructure/cube/client.ts";
-import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate, type Metric } from "./catalog-search.ts";
+import type { AnalyticsData, AnalyticsTable, RequestOptions } from "./analytics-data.ts";
+import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate } from "./catalog-search.ts";
 
-type LoadOptions = { requestId: string; signal: AbortSignal };
-type Load = (query: CubeQuery, options: LoadOptions) => Promise<Record<string, unknown>[]>;
 type Field = "metric" | "customer" | "time" | "query";
 type AskField = Exclude<Field, "query">;
 type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[] };
 type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
 type Cancelled = { kind: "cancelled"; message: string };
-type Result = {
+type Result = AnalyticsTable & {
   kind: "result";
   requestId: string;
   catalogVersion: string;
-  query: CubeQuery;
   state: QueryState;
-  rows: Record<string, string | number | boolean | null>[];
-  columns: { key: string; title: string }[];
   metric: { id: string; title: string; definition: string; unit: string };
   timezone: string;
-  truncated: boolean;
 };
 type Pending = { draft?: QueryPatch; clarification: Clarification; asks: number; originalQuestion?: string; verifyScope?: boolean };
 type Repair = { draft: QueryPatch; field: RepairField; originalQuestion?: string; verifyScope?: boolean };
@@ -41,7 +34,7 @@ type Turn = {
   requests: number;
   errors: number;
 };
-type Dependencies = { catalog: Catalog; accessTags: readonly string[]; now: () => Date; load: Load };
+type Dependencies = { catalog: AnalyticsCatalog; accessTags: readonly string[]; now: () => Date; data: AnalyticsData };
 
 const cancelled: Cancelled = { kind: "cancelled", message: "已取消本轮查询。" };
 const fieldNames = { metric: "指标口径", customer: "客户", time: "时间范围" };
@@ -75,9 +68,8 @@ function asError(error: unknown, requestId: string): ErrorResult {
   return { kind: "error", code: "CUBE_UNAVAILABLE", message: "Cube 查询失败，请重试。", requestId };
 }
 
-export function createAnalytics({ catalog, accessTags, now, load }: Dependencies) {
+export function createAnalytics({ catalog, accessTags, now, data }: Dependencies) {
   const authorized = catalog.metrics.filter((metric) => canAccess(metric, accessTags));
-  const customer = catalog.dimensions.find(({ id }) => id === "customer");
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
   let state: AnalyticsState = { schemaVersion: 1, catalogVersion: catalog.version };
   let turn: Turn = { text: "", requests: 0, errors: 0 };
@@ -142,26 +134,8 @@ export function createAnalytics({ catalog, accessTags, now, load }: Dependencies
     return clarification;
   }
 
-  async function lookupCustomer(term: string, options: LoadOptions): Promise<Candidate[]> {
-    if (!customer) throw new QueryError("INVALID_INPUT", "目录未开放客户维度");
-    const nameMember = customer.groupMembers.find((member) => member !== customer.filterMember);
-    if (!nameMember) throw new QueryError("INVALID_INPUT", "目录未配置客户名称成员");
-    const id = /^\d+$/.test(term);
-    const rows = await load({
-      measures: [],
-      dimensions: customer.groupMembers,
-      filters: [{ member: id ? customer.filterMember : nameMember, operator: "equals", values: [term] }],
-      order: { [customer.filterMember]: "asc" },
-      limit: 8,
-      timezone: catalog.timezone,
-    }, options);
-    return rows.map((row) => ({
-      id: String(row[customer.filterMember]), label: String(row[nameMember]) + "（" + row[customer.filterMember] + "）",
-    }));
-  }
-
-  async function prepare(patch: QueryPatch, options: LoadOptions): Promise<
-    { state: QueryState; metric: Catalog["metrics"][number] } | (Clarification & { resolvedMetric?: string })
+  async function prepare(patch: QueryPatch, options: RequestOptions): Promise<
+    { state: QueryState; metric: Metric } | (Clarification & { resolvedMetric?: string })
   > {
     const base = patch.mode === "followup" ? state.last : undefined;
     if (patch.mode === "followup" && !base) throw new QueryError("INVALID_INPUT", "当前分支还没有可追问的成功查询");
@@ -212,7 +186,7 @@ export function createAnalytics({ catalog, accessTags, now, load }: Dependencies
       throw new QueryError("INVALID_INPUT", "此指标不支持客户筛选", "customer");
     }
     if (patch.customer) {
-      const candidates = await lookupCustomer(patch.customer.trim(), { ...options, requestId: randomUUID() });
+      const candidates = await data.lookupCustomers(patch.customer.trim(), { ...options, requestId: randomUUID() });
       if (candidates.length > 1) return { ...clarify("customer", candidates), resolvedMetric: metric.id };
       if (!candidates.length) throw new QueryError("INVALID_INPUT", "未找到该客户，请核对名称或客户 ID", "customer");
       customerId = candidates[0].id;
@@ -300,32 +274,13 @@ export function createAnalytics({ catalog, accessTags, now, load }: Dependencies
         return clarification;
       }
       active.requests++;
-      const query = buildQueryPlan(queryState, catalog);
-      const rows = await load(query, options);
+      const table = await data.execute(queryState, options);
       if (signal.aborted || turn !== active) return cancelled;
-      const columns = [
-        ...(query.dimensions ?? []).map((key) => ({
-          key, title: key === customer?.filterMember ? "客户 ID"
-            : catalog.dimensions.find((dimension) => dimension.groupMembers.includes(key))?.title ?? key,
-        })),
-        ...(query.timeDimensions ?? []).map(({ dimension, granularity }) => ({ key: dimension + "." + granularity, title: "下单时间" })),
-        { key: metric.member, title: metric.aliases[0] },
-      ];
-      const values = rows.slice(0, queryState.limit).map((row) => Object.fromEntries(columns.map(({ key }) => {
-        const value = row[key];
-        if (key === metric.member && value !== null && value !== undefined) {
-          if (typeof value !== "string" && (typeof value !== "number" || !Number.isSafeInteger(value))) {
-            throw new QueryError("CUBE_UNAVAILABLE", "Cube 金额未以可精确表示的格式返回");
-          }
-          return [key, String(value)];
-        }
-        return [key, typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : null];
-      })));
       state = { ...state, last: queryState, repair: undefined };
       return {
-        kind: "result", requestId, catalogVersion: catalog.version, query, state: queryState, rows: values, columns,
+        ...table, kind: "result", requestId, catalogVersion: catalog.version, state: queryState,
         metric: { id: metric.id, title: metric.aliases[0], definition: metric.definition, unit: metric.unit },
-        timezone: catalog.timezone, truncated: rows.length > queryState.limit,
+        timezone: catalog.timezone,
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelled;
@@ -369,7 +324,7 @@ export function createAnalytics({ catalog, accessTags, now, load }: Dependencies
           if (state.pending || turn.cancelled || metricChoices().length > 1) {
             return { kind: "error", code: "CLARIFICATION_REQUIRED", message: "先由用户确认查询口径。" };
           }
-          const candidates = await lookupCustomer(term.trim(), { requestId, signal });
+          const candidates = await data.lookupCustomers(term.trim(), { requestId, signal });
           return signal.aborted ? cancelled : { kind: "candidates", ambiguous: candidates.length > 1, candidates };
         }
         const candidates = catalog.dimensions.filter(({ id, aliases, title }) =>

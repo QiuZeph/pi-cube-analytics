@@ -1,7 +1,6 @@
 import { normalize, QueryError } from "../domain/query-state.ts";
-import type { Catalog } from "../infrastructure/cube/catalog.ts";
+import type { AnalyticsCatalog, Metric } from "../domain/analytics-catalog.ts";
 
-export type Metric = Catalog["metrics"][number];
 export type Candidate = { id: string; label: string; aliases?: string[]; definition?: string };
 
 export function names(metric: Metric) {
@@ -30,7 +29,7 @@ export function mentionedMetrics(text: string, metrics: Metric[]) {
       && other.end - other.first > match.end - match.first)));
 }
 
-export function findMetric(catalog: Catalog, id: string, tags: readonly string[]) {
+export function findMetric(catalog: AnalyticsCatalog, id: string, tags: readonly string[]) {
   const metric = catalog.metrics.find((item) => item.id === id);
   if (!metric) throw new QueryError("UNKNOWN_METRIC", "指标不存在，请先使用 cube_search");
   if (!canAccess(metric, tags)) throw new QueryError("FORBIDDEN", "当前身份无权查询此指标");

@@ -1,0 +1,74 @@
+import type { AnalyticsData, AnalyticsTable, RequestOptions } from "../../application/analytics-data.ts";
+import type { AnalyticsCatalog } from "../../domain/analytics-catalog.ts";
+import { QueryError } from "../../domain/query-state.ts";
+import type { Catalog } from "./catalog.ts";
+import type { CubeQuery } from "./client.ts";
+import { buildQueryPlan } from "./query-plan.ts";
+
+type Load = (query: CubeQuery, options: RequestOptions) => Promise<Record<string, unknown>[]>;
+
+function cell(value: unknown, amount: boolean) {
+  if (amount && value !== null && value !== undefined) {
+    if (typeof value !== "string" && (typeof value !== "number" || !Number.isSafeInteger(value))) {
+      throw new QueryError("CUBE_UNAVAILABLE", "Cube 金额未以可精确表示的格式返回");
+    }
+    return String(value);
+  }
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : null;
+}
+
+export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsData & { catalog: AnalyticsCatalog } {
+  const catalog: AnalyticsCatalog = {
+    version: snapshot.version,
+    timezone: snapshot.timezone,
+    metrics: snapshot.metrics.map(({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags }) =>
+      ({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags })),
+    dimensions: snapshot.dimensions.map(({ id, title, aliases, granularities }) => ({ id, title, aliases, granularities })),
+  };
+  const customer = snapshot.dimensions.find(({ id }) => id === "customer");
+  const customerId = customer?.filterMember;
+  const customerName = customer?.groupMembers.find((member) => member !== customerId);
+
+  return {
+    catalog,
+    async lookupCustomers(term, options) {
+      if (!customer) throw new QueryError("INVALID_INPUT", "目录未开放客户维度");
+      if (!customerId || !customerName) throw new QueryError("INVALID_INPUT", "目录未配置客户名称成员");
+      const rows = await load({
+        measures: [],
+        dimensions: customer.groupMembers,
+        filters: [{ member: /^\d+$/.test(term) ? customerId : customerName, operator: "equals", values: [term] }],
+        order: { [customerId]: "asc" },
+        limit: 8,
+        timezone: catalog.timezone,
+      }, options);
+      return rows.map((row) => ({
+        id: String(row[customerId]), label: String(row[customerName]) + "（" + row[customerId] + "）",
+      }));
+    },
+    async execute(state, options): Promise<AnalyticsTable> {
+      const query = buildQueryPlan(state, snapshot);
+      const metric = snapshot.metrics.find(({ id }) => id === state.metric)!;
+      const rows = await load(query, options);
+      options.signal.throwIfAborted();
+      const projection = [
+        ...(query.dimensions ?? []).map((source) => {
+          const dimension = snapshot.dimensions.find(({ groupMembers }) => groupMembers.includes(source))!;
+          if (source === customerId) return { source, key: "customer.id", title: "客户 ID" };
+          if (source === customerName) return { source, key: "customer.name", title: dimension.title };
+          return { source, key: dimension.id + "." + (dimension.groupMembers.indexOf(source) + 1), title: dimension.title };
+        }),
+        ...(query.timeDimensions ?? []).map(({ dimension, granularity }) =>
+          ({ source: dimension + "." + granularity, key: "order_date", title: "下单时间" })),
+        { source: metric.member, key: metric.id, title: metric.aliases[0] },
+      ];
+      return {
+        columns: projection.map(({ key, title }) => ({ key, title })),
+        rows: rows.slice(0, state.limit).map((row) =>
+          Object.fromEntries(projection.map(({ source, key }) => [key, cell(row[source], source === metric.member)]))),
+        truncated: rows.length > state.limit,
+        query,
+      };
+    },
+  };
+}

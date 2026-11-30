@@ -83,7 +83,7 @@ npm run verify:stage2 -- --live
 1. [scripts/ask.mjs](./scripts/ask.mjs) 固定启动参数和三种工具。[扩展入口](./.pi/extensions/analytics.ts) 加载已核对的 Catalog，并组装应用和 Cube 客户端。
 2. [analytics-tools.ts](./src/adapters/pi/analytics-tools.ts) 注册 Pi 工具，提取真实用户回复，保存和恢复当前分支的状态，渲染结果。
 3. [analytics.ts](./src/application/analytics.ts) 按 [QueryState](./src/domain/query-state.ts) 合并条件，校验指标、权限和澄清状态。仅在真实查数成功后更新上一次成功条件。
-4. [query-plan.ts](./src/infrastructure/cube/query-plan.ts) 将业务字段映射成 Cube 查询。日期包含开始日，结束日从零点起排除。[client.ts](./src/infrastructure/cube/client.ts) 统一处理鉴权、等待、超时和取消。
+4. [应用层的数据接口](./src/application/analytics-data.ts) 只需要客户查找和按业务条件执行查询。[Cube 适配层](./src/infrastructure/cube/analytics-data.ts) 负责对接 Catalog 成员、查找客户和转换返回表格。[query-plan.ts](./src/infrastructure/cube/query-plan.ts) 构建 Cube 请求，包含开始日，从结束日零点起排除。[client.ts](./src/infrastructure/cube/client.ts) 统一处理鉴权、等待、超时和取消。
 
 ## 本地版本
 
