@@ -1,0 +1,48 @@
+{
+  "timezone": "Asia/Shanghai",
+  "metrics": [
+    {
+      "id": "gross_revenue",
+      "member": "orders.gross_revenue",
+      "aliases": ["销售总额", "销售额", "收入"],
+      "unit": "CNY",
+      "allowedGroupBy": ["customer", "order_date"],
+      "allowedFilters": ["customer", "order_date"],
+      "requiredFilters": [],
+      "accessTags": ["sales"]
+    },
+    {
+      "id": "net_revenue",
+      "member": "orders.net_revenue",
+      "aliases": ["净收入", "净销售额", "收入"],
+      "unit": "CNY",
+      "allowedGroupBy": ["customer", "order_date"],
+      "allowedFilters": ["customer", "order_date"],
+      "requiredFilters": [],
+      "accessTags": ["sales"]
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "customer",
+      "title": "客户",
+      "aliases": ["客户", "客户名称", "客户编号"],
+      "groupMembers": ["customers.customer_id", "customers.customer_name"],
+      "filterMember": "customers.customer_id",
+      "members": [
+        { "member": "customers.customer_id", "type": "number" },
+        { "member": "customers.customer_name", "type": "string" }
+      ],
+      "granularities": []
+    },
+    {
+      "id": "order_date",
+      "title": "下单时间",
+      "aliases": ["日期", "下单时间"],
+      "groupMembers": ["orders.order_date"],
+      "filterMember": "orders.order_date",
+      "members": [{ "member": "orders.order_date", "type": "time" }],
+      "granularities": ["day", "week", "month", "quarter", "year"]
+    }
+  ]
+}

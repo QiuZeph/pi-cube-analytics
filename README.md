@@ -8,9 +8,41 @@
 
 ## 开发进度
 
-已完成第 0 阶段的 Pi 启动和本地工具调用验证。Cube 与 PostgreSQL 对账、指标搜索、需求澄清和多轮查询属于后续阶段。
+已完成第 0 阶段的 Pi 启动验证和第 1 阶段的 Cube、PostgreSQL 对账。指标搜索、需求澄清和多轮查询在第 2 阶段接入 Pi。
 
 项目启动器为 Pi 指定自己的配置目录 `.pi-local/` 和问数提示词。发布包依赖固定在 Pi 1.7.0，同版本的官方源码用于读代码和调试。
+
+## 第 1 阶段 · 启动语义层并对账
+
+启动 Docker Desktop，在项目根目录创建本地 `.env`。从 [配置模板](./.env.example) 复制，给三个密码或密钥分别填入自己的随机值。在 PowerShell 中也可以用下面的命令生成；如果 `.env` 已存在，命令会保留它。
+
+~~~powershell
+node -e 'const fs=require("node:fs");const {randomBytes}=require("node:crypto");if(!fs.existsSync(".env")){const keys=["PG_ADMIN_PASSWORD","PG_READER_PASSWORD","CUBEJS_API_SECRET"];fs.writeFileSync(".env",["CUBE_PORT=4000",...keys.map(k=>k+"="+randomBytes(32).toString("hex"))].join("\n")+"\n",{flag:"wx"});}'
+docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+npm run catalog:build
+npm run verify:stage1
+npm test
+~~~
+
+- [Compose](./deploy/compose.yaml) 启动 Cube Core 1.8.35 和 PostgreSQL 17.7。Cube 默认监听本机 `127.0.0.1:4000`，PostgreSQL 在 Compose 网络内可达。两者与其他 Compose 项目分别管理。
+- [建表与授权](./db/init/001-schema.sql) 和 [三笔订单](./db/init/002-seed.sql) 随 PostgreSQL 新数据卷初始化。Cube 用只读账号连接，Cube REST 调用使用本地签发的短期 JWT。
+- [订单模型](./cube/model/cubes/orders.yml) 和 [客户模型](./cube/model/cubes/customers.yml) 定义销售总额、净收入、客户分组和关联关系。Catalog 用 Cube 的 `/meta` 和[业务配置](./config/catalog.zh-CN.json)生成 `catalog/latest.json`。版本取自有效目录内容，目录生成失败时保留上次文件。
+- [验收脚本](./scripts/verify-stage1.ts) 先校验磁盘上的 `catalog/latest.json` 与当前配置及 Cube `/meta` 一致，再按快照中的成员比对 PostgreSQL 标准 SQL 与 Cube `/load`。十月按上海时间从 10 月 1 日凌晨起算，到 11 月 1 日凌晨为止，月末微秒级订单也纳入对账。脚本把实际请求、结果和快照版本保存到 `.pi-local/stage1-verification.json`。
+
+| 验收场景 | 销售总额（元） | 净收入（元） |
+|---|---:|---:|
+| 全期 | 240 | 225 |
+| 张三（客户 101） | 180 | 170 |
+| 李四（客户 102） | 60 | 55 |
+| 2026 年 10 月 | 160 | 145 |
+| 张三的 2026 年 10 月 | 100 | 90 |
+
+如果 Docker 镜像加速器不提供 Cube 镜像，可以从 Docker Hub 官方地址拉取同一标签并在本机补上 Compose 使用的标签。
+
+~~~powershell
+docker pull registry-1.docker.io/cubejs/cube:v1.8.35
+docker tag registry-1.docker.io/cubejs/cube:v1.8.35 cubejs/cube:v1.8.35
+~~~
 
 ## 本地版本
 

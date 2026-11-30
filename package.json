@@ -8,13 +8,15 @@
   },
   "scripts": {
     "pi": "node scripts/pi.mjs",
+    "catalog:build": "node --env-file=.env scripts/build-catalog.ts",
+    "verify:stage1": "node --env-file=.env scripts/verify-stage1.ts",
     "test": "node --test"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.7.0"
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "typebox": "1.3.27"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.7.0",
-    "typebox": "1.3.27"
+    "@earendil-works/pi-ai": "1.7.0"
   }
 }

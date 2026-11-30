@@ -1,0 +1,47 @@
+name: pi-cube-analytics
+
+services:
+  postgres:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_USER: analytics_admin
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?Set PG_ADMIN_PASSWORD in .env}
+      PG_READER_PASSWORD: ${PG_READER_PASSWORD:?Set PG_READER_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ../db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "analytics_admin", "-d", "analytics"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  cube:
+    image: cubejs/cube:v1.8.35
+    environment:
+      CUBEJS_DEV_MODE: "false"
+      CUBEJS_TELEMETRY: "false"
+      CUBEJS_CACHE_AND_QUEUE_DRIVER: memory
+      CUBEJS_DB_TYPE: postgres
+      CUBEJS_DB_HOST: postgres
+      CUBEJS_DB_PORT: "5432"
+      CUBEJS_DB_NAME: analytics
+      CUBEJS_DB_USER: analytics_reader
+      CUBEJS_DB_PASS: ${PG_READER_PASSWORD:?Set PG_READER_PASSWORD in .env}
+      CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET in .env}
+    ports:
+      - "127.0.0.1:${CUBE_PORT:-4000}:4000"
+    volumes:
+      - ../cube/model:/cube/conf/model:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+volumes:
+  pg-data:

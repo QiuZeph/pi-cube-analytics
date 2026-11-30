@@ -1,0 +1,26 @@
+cubes:
+  - name: orders
+    sql_table: public.orders
+    joins:
+      - name: customers
+        relationship: many_to_one
+        sql: "{CUBE}.customer_id = {customers}.customer_id"
+    dimensions:
+      - name: order_id
+        sql: order_id
+        type: number
+        primary_key: true
+      - name: order_date
+        sql: order_date
+        type: time
+    measures:
+      - name: gross_revenue
+        title: 销售总额
+        description: 每笔订单的数量乘单价后求和，未扣折扣，单位为人民币元。
+        sql: "quantity * unit_price"
+        type: sum
+      - name: net_revenue
+        title: 净收入
+        description: 每笔订单的数量乘单价并减去整笔折扣后求和，单位为人民币元。
+        sql: "quantity * unit_price - discount_amount"
+        type: sum
