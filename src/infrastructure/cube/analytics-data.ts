@@ -59,10 +59,12 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
           if (source === customerId) return { source, key: "customer.id", title: "客户 ID" };
           if (source === customerName) return { source, key: "customer.name", title: dimension.title };
           const position = dimension.groupMembers.indexOf(source);
-          if (["region", "product"].includes(dimension.id) && position < 2) {
+          const isId = source === dimension.filterMember;
+          const labelMember = dimension.groupMembers.find((member) => member !== dimension.filterMember);
+          if (["region", "product"].includes(dimension.id) && (isId || source === labelMember)) {
             return {
-              source, key: dimension.id + (position === 0 ? ".id" : ".name"),
-              title: dimension.title + (position === 0 ? " ID" : ""),
+              source, key: dimension.id + (isId ? ".id" : ".name"),
+              title: dimension.title + (isId ? " ID" : ""),
             };
           }
           return { source, key: dimension.id + "." + (position + 1), title: dimension.title };

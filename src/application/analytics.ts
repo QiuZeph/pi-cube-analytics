@@ -46,7 +46,7 @@ type Turn = {
   requests: number;
   errors: number;
   startedAt: number;
-  failedDraft?: string;
+  failedRequest?: string;
 };
 type Dependencies = {
   catalog: AnalyticsCatalog;
@@ -93,6 +93,19 @@ function regionNames(value: DimensionValue) {
 function mentionsRegion(question: string, value: DimensionValue) {
   const words: string[] = question.match(/[a-z0-9_-]+/gu) ?? [];
   return regionNames(value).some((name) => /^[a-z0-9_-]+$/u.test(name) ? words.includes(name) : question.includes(name));
+}
+
+function requestKey(request: QueryPatch | SalesPlan) {
+  return JSON.stringify(request, (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)));
+  });
+}
+
+function rejectRepeatedRequest(active: Turn, key: string | undefined): ErrorResult | undefined {
+  if (!key || key !== active.failedRequest) return;
+  active.errors = 2;
+  return { kind: "error", code: "TURN_LIMIT", message: "本轮重复提交了相同的无效查询条件。" };
 }
 
 function mentionsCustomer(text: string, customer: string) {
@@ -248,7 +261,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     let region = clearRegion ? undefined : base?.region;
     if (!clearRegion) {
       const mentioned = fromPlan || turn.confirmedRegion ? [] : regions.filter((value) => mentionsRegion(question, value));
-      const regionInput = turn.confirmedRegion ?? patch.region;
+      const regionInput = fromPlan ? patch.region : turn.confirmedRegion ?? patch.region;
       const requested = regionInput ? regions.filter((value) => regionNames(value).includes(normalize(regionInput))) : [];
       const candidates = mentioned.length ? mentioned : requested;
       if (candidates.length > 1) return { ...clarify("region", candidates), resolvedMetric: metric.id };
@@ -323,11 +336,9 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       ? { ...active.resumed, ...correction }
       : { ...patch, ...(active.explicitNew ? { mode: "new" } : {}), ...(active.confirmedMetric ? { metric: active.confirmedMetric } : {}) };
     const requestId = randomUUID();
-    const draftKey = regions.length ? JSON.stringify(Object.entries(draft).sort(([left], [right]) => left.localeCompare(right))) : undefined;
-    if (draftKey && draftKey === active.failedDraft) {
-      active.errors = 2;
-      return { kind: "error", code: "TURN_LIMIT", message: "本轮重复提交了相同的无效查询条件。" };
-    }
+    const draftKey = regions.length ? requestKey(draft) : undefined;
+    const repeated = rejectRepeatedRequest(active, draftKey);
+    if (repeated) return repeated;
     executing = true;
     try {
       const options = { requestId, signal: signalForTurn(signal, active) };
@@ -391,7 +402,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       if (regions.length && error instanceof QueryAborted) {
         return asError(new QueryError("TIME_LIMIT", "本轮销售问数已达到 30 秒上限。"), requestId);
       }
-      if (error instanceof QueryError && error.code === "INVALID_INPUT") active.failedDraft = draftKey;
+      if (error instanceof QueryError && error.code === "INVALID_INPUT") active.failedRequest = draftKey;
       if (error instanceof QueryError && error.field && (active.resumed || active.verifyScope)) {
         active.resumed = draft;
         active.repairField = error.field;
@@ -413,12 +424,21 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     if (executing || active.requests || active.errors >= 2) {
       return { kind: "error", code: "TURN_LIMIT", message: "本轮已经执行查询，请开启下一轮。" };
     }
+    const planKey = requestKey(plan);
+    const repeated = rejectRepeatedRequest(active, planKey);
+    if (repeated) return repeated;
     let requestId = randomUUID();
     const steps: PlanStep[] = [];
     executing = true;
     try {
       if (!regions.length || plan.kind !== "lowest_region_products") {
         throw new QueryError("INVALID_INPUT", "仅销售目录支持先找最低区域再查商品排名。");
+      }
+      const question = normalize(active.originalQuestion ?? active.text);
+      const firstStepText = question.split(/再(?:查|列|找|看|统计|给)|然后|接着|随后/u)[0];
+      if (active.confirmedRegion || regions.some((value) => mentionsRegion(question, value))
+        || /只在|仅在|(?:只|仅)(?:看|比较)|限定|限于|排除|剔除|不含|不包括|除外|上面|刚才/u.test(firstStepText)) {
+        throw new QueryError("PLAN_SCOPE_UNSUPPORTED", "该两步查询只支持在所有区域中比较。请改查所有区域，或分别查询指定区域。");
       }
       if (!Number.isInteger(plan.limit) || plan.limit < 1 || plan.limit > maxRows) {
         throw new QueryError("INVALID_INPUT", "计划的 limit 超出允许范围。", "limit");
@@ -462,6 +482,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelledResult(error);
+      if (error instanceof QueryError && error.code === "INVALID_INPUT") active.failedRequest = planKey;
       active.errors++;
       if (error instanceof QueryAborted || (error instanceof Error && error.name === "TimeoutError" && performance.now() - active.startedAt >= salesTurnTimeoutMs - 1)) {
         return asError(new QueryError("TIME_LIMIT", "两步查询已达到 30 秒总时限。"), requestId);

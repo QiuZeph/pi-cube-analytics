@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import salesConfig from "../config/catalog.sales.zh-CN.json" with { type: "json" };
 import { createAnalytics } from "../src/application/analytics.ts";
+import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.ts";
+import { buildCatalog } from "../src/infrastructure/cube/catalog.ts";
 
 function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gross_revenue: "305.00" }]) {
   const catalog = {
@@ -142,4 +144,62 @@ test("两步计划遇到第一步空结果或无权指标时停止", async () =>
   denied.app.beginTurn("先找销售额最低的区域");
   assert.equal((await denied.app.runPlan(plan)).code, "FORBIDDEN");
   assert.equal(denied.requests.length, 0);
+});
+
+test("当前两步模板遇到限定区域的请求时不查询全量区域", async () => {
+  const { app, requests } = setup();
+  const plan = { kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 };
+  for (const question of [
+    "只在华东和华南里找上个月销售额最低的地区，再列出该地区的商品排名",
+    "先找出上个月销售额最低的地区，不含华北，再查该地区商品排名",
+    "只在上面两个地区里找上个月销售额最低的地区，再查该地区商品排名",
+  ]) {
+    app.beginTurn(question);
+    assert.equal((await app.runPlan(plan)).code, "PLAN_SCOPE_UNSUPPORTED");
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("重复无效的两步计划在第二次提交时就结束本轮", async () => {
+  const { app, requests } = setup();
+  const plan = { kind: "lowest_region_products", metric: "gross_revenue", time: { month: "2026-13" }, limit: 5 };
+  app.beginTurn("找上个月销售额最低的地区，再查商品排名");
+  assert.equal((await app.runPlan(plan)).code, "INVALID_INPUT");
+  assert.equal((await app.runPlan(plan)).code, "TURN_LIMIT");
+  assert.equal(requests.length, 0);
+});
+
+test("无效查询的嵌套字段换序仍算重复提交", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("查询销售额");
+  const draft = { mode: "new", metric: "gross_revenue", time: { month: "last" } };
+  assert.equal((await app.query({ ...draft, sort: { field: "invalid", direction: "desc" } })).code, "INVALID_INPUT");
+  assert.equal((await app.query({ ...draft, sort: { direction: "desc", field: "invalid" } })).code, "TURN_LIMIT");
+  assert.equal(requests.length, 0);
+});
+
+test("两步查询按实际区域 ID 排序和传参，不依赖 Catalog 的分组成员顺序", async () => {
+  const config = structuredClone(salesConfig);
+  for (const dimension of config.dimensions) dimension.groupMembers.reverse();
+  const catalog = buildCatalog(config, { cubes: [{
+    measures: config.metrics.map(({ member, aliases }) =>
+      ({ name: member, title: aliases[0], description: aliases[0], type: "number" })),
+    dimensions: config.dimensions.flatMap(({ members }) => members.map(({ member, type }) => ({ name: member, type }))),
+  }] });
+  const queries = [];
+  const data = createCubeAnalytics(catalog, async (query) => {
+    queries.push(query);
+    return queries.length === 1
+      ? [{ "sales_regions.region_name": "华北", "sales_orders.region_id": "north", "sales_items.gross_revenue": "305" }]
+      : [{ "sales_products.product_name": "摄像头", "sales_products.product_id": "p06", "sales_items.gross_revenue": "120" }];
+  });
+  const app = createAnalytics({ catalog: data.catalog, data, accessTags: ["sales"], now: () => new Date("2026-11-30") });
+  app.beginTurn("找上个月销售额最低的地区，再查商品排名");
+  const result = await app.runPlan({ kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 });
+  assert.equal(result.kind, "result");
+  assert.equal(result.steps[0].rows[0]["region.id"], "north");
+  assert.equal(result.rows[0]["product.id"], "p06");
+  assert.deepEqual(queries[0].order, { "sales_items.gross_revenue": "asc", "sales_orders.region_id": "asc" });
+  assert.deepEqual(queries[1].order, { "sales_items.gross_revenue": "desc", "sales_products.product_id": "asc" });
+  assert.deepEqual(queries[1].filters[0], { member: "sales_orders.region_id", operator: "equals", values: ["north"] });
 });

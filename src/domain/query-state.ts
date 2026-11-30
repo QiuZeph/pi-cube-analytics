@@ -35,7 +35,7 @@ export type SalesPlan = {
 };
 
 type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE"
-  | "TIME_LIMIT" | "CLARIFICATION_REQUIRED" | "NO_REGION_RESULT";
+  | "TIME_LIMIT" | "CLARIFICATION_REQUIRED" | "NO_REGION_RESULT" | "PLAN_SCOPE_UNSUPPORTED";
 export type RepairField = Exclude<keyof QueryPatch, "mode" | "metric">;
 export type ServerCancellation = "acknowledged" | "not_found" | "unconfirmed";
 

@@ -121,6 +121,8 @@ npm run verify:stage3 -- --live
 
 第一条命令用固定模型验证查询链路、错误停止与恢复。第二条命令用同一个 DeepSeek 模型分别在关闭和开启 Few-shot 的情况下跑相同题目。两条命令都会用[独立 PostgreSQL SQL](./scripts/verification/stage3-postgres.mjs)核对实际金额、结果行和排序，单独记录指标匹配、澄清、拒绝及耗时。报告分别存入 `.pi-local/stage3-verification.json` 和 `.pi-local/stage3-live.json`。真实模型报告会保留失败用例，便于对照和复盘。
 
+当前两步模板只支持先在所有区域中比较。带区域限制的两步请求会直接提示范围不支持。可用普通查询分别查看指定区域。普通查询和两步计划在同一轮重复提交同样的无效参数时都会停止。
+
 [示例文件](./config/sales-exemplars.json)保留已对账的过滤、趋势、排名和比较案例。按问题关键词选择，每种类型最多注入一条，发给模型的内容只有示例问题和工具参数。练习时如果要关闭示例，在启动前将 `ANALYTICS_FEW_SHOT` 设为 `0`。交互追踪存入 `.pi-local/sales/traces.jsonl`，按 `traceId` 查看原问题、目录版本、工具调用和 Cube 请求号。
 
 ## 本地版本

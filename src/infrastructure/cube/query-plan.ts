@@ -22,14 +22,18 @@ export function buildQueryPlan(state: QueryState, catalog: Catalog): CubeQuery {
   }
   const granularity = state.granularity;
   const timeDimensions = granularity ? [{ dimension: time!.groupMembers[0], granularity }] : undefined;
+  const groupSortMember = (id: string) => {
+    const dimension = dimensions.get(id)!;
+    return id === "product" || id === "region" ? dimension.filterMember : dimension.groupMembers[0];
+  };
   const sortKey = !state.sort ? undefined
     : state.sort.field === state.metric ? metric.member
       : state.sort.field === "order_date" ? time!.groupMembers[0] + "." + granularity
-        : dimensions.get(state.sort.field)!.groupMembers[0];
+        : groupSortMember(state.sort.field);
   const order: CubeQuery["order"] = sortKey && state.sort ? { [sortKey]: state.sort.direction } : undefined;
   if (order) {
     for (const id of state.groupBy) {
-      if (id === "product" || id === "region") order[dimensions.get(id)!.groupMembers[0]] ??= "asc";
+      if (id === "product" || id === "region") order[groupSortMember(id)] ??= "asc";
     }
   }
   return {

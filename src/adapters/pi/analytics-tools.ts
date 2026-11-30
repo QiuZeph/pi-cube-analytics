@@ -36,7 +36,7 @@ const salesPlan = Type.Object({
     limit: Type.Integer({ minimum: 1, maximum: maxRows }),
   }, { additionalProperties: false }),
 }, { additionalProperties: false });
-const terminalErrors = new Set(["FORBIDDEN", "TURN_LIMIT", "TIME_LIMIT", "CLARIFICATION_REQUIRED", "NO_REGION_RESULT"]);
+const terminalErrors = new Set(["FORBIDDEN", "TURN_LIMIT", "TIME_LIMIT", "CLARIFICATION_REQUIRED", "NO_REGION_RESULT", "PLAN_SCOPE_UNSUPPORTED"]);
 
 type QueryOutcome = Awaited<ReturnType<Analytics["query"]>>;
 
