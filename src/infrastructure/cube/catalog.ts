@@ -115,6 +115,8 @@ export function buildCatalog(config: unknown, metadata: unknown) {
   return { version, generatedAt: new Date().toISOString(), ...entries };
 }
 
+export type Catalog = ReturnType<typeof buildCatalog>;
+
 export async function writeCatalogSnapshot(path: string, config: unknown, metadata: unknown) {
   const catalog = buildCatalog(config, metadata);
   await mkdir(dirname(path), { recursive: true });
@@ -140,7 +142,6 @@ export async function readVerifiedCatalog(path: string, config: unknown, metadat
     throw error;
   }
 
-  type Catalog = ReturnType<typeof buildCatalog>;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

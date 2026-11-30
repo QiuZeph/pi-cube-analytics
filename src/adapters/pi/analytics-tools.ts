@@ -1,0 +1,182 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import type { Analytics, AnalyticsState } from "../../application/analytics.ts";
+import { maxRows } from "../../domain/query-state.ts";
+
+const tools = ["cube_search", "cube_ask", "cube_query"];
+const stateEntry = "analytics-query-state";
+const text = Type.String({ minLength: 1, maxLength: 120 });
+const date = Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" });
+const direction = Type.Union([Type.Literal("asc"), Type.Literal("desc")]);
+const queryFields = {
+  mode: Type.Union([Type.Literal("new"), Type.Literal("followup")]),
+  metric: Type.Optional(text),
+  groupBy: Type.Optional(Type.Array(text, { maxItems: 6, uniqueItems: true })),
+  customer: Type.Optional(Type.Union([text, Type.Null()], {
+    description: "传用户原话中的客户姓名或明确说出的客户 ID。只看张三传 张三。清空筛选传 null。",
+  })),
+  time: Type.Optional(Type.Union([
+    Type.Object({ month: Type.String({ pattern: "^(last|\\d{4}-\\d{2})$" }) }, { additionalProperties: false }),
+    Type.Object({ start: date, endExclusive: date }, { additionalProperties: false }),
+    Type.Null(),
+  ])),
+  granularity: Type.Optional(Type.Union([text, Type.Null()])),
+  sort: Type.Optional(Type.Union([Type.Object({ field: text, direction }, { additionalProperties: false }), Type.Null()])),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: maxRows })),
+};
+
+type QueryOutcome = Awaited<ReturnType<Analytics["query"]>>;
+
+function renderOutcome(result: QueryOutcome) {
+  if (result.kind !== "result") return result.message;
+  const element = (value: unknown) => value === null || value === undefined ? "—" : String(value).replace(/[\r\n|]/g, " ");
+  const headers = result.columns.map(({ title }) => element(title)).join(" | ");
+  const table = result.rows.length ? [
+    "| " + headers + " |",
+    "| " + result.columns.map(() => "---").join(" | ") + " |",
+    ...result.rows.map((row) => "| " + result.columns.map(({ key }) => element(row[key])).join(" | ") + " |"),
+  ].join("\n") : "没有符合条件的记录。";
+  const hasNoAmount = result.rows.length > 0 && result.rows.every((row) => row[result.columns.at(-1)!.key] === null);
+  const time = result.state.time ? result.state.time.start + " 至 " + result.state.time.endExclusive + " 前"
+    : "全部时间";
+  return [
+    table,
+    ...(hasNoAmount ? ["当前条件下没有可汇总的金额。"] : []),
+    "口径 " + result.metric.definition + "（" + result.metric.unit + "）",
+    "时间 " + time + "（" + result.timezone + "）",
+    ...(result.state.customer ? ["客户 ID " + result.state.customer] : []),
+    ...(result.truncated ? ["结果已截断，显示前 " + result.rows.length + " 行。"] : []),
+    "请求号 " + result.requestId,
+  ].join("\n");
+}
+
+export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics) {
+  let saved = "";
+  let toolCalls = 0;
+  let reminded = false;
+  function persist() {
+    const snapshot = analytics.getState();
+    const serialized = JSON.stringify(snapshot);
+    if (serialized !== saved) {
+      pi.appendEntry(stateEntry, snapshot);
+      saved = serialized;
+    }
+  }
+
+  function restore(ctx: ExtensionContext) {
+    const entry = ctx.sessionManager.getBranch().findLast((item) => item.type === "custom" && item.customType === stateEntry);
+    analytics.restore(entry?.type === "custom" ? entry.data as AnalyticsState : undefined);
+    saved = JSON.stringify(analytics.getState());
+  }
+
+  pi.on("session_start", (_event, ctx) => restore(ctx));
+  pi.on("session_tree", (_event, ctx) => restore(ctx));
+  pi.on("before_agent_start", (event) => {
+    pi.setActiveTools(tools);
+    const { last, pending } = analytics.getState();
+    if (last || pending) {
+      event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")
+        + "\n已验证的上一轮条件：" + JSON.stringify(last ?? null)
+        + "\n待用户确认：" + (pending?.clarification.field ?? "无") + "。用户回复候选后请调用 cube_query 继续。";
+    }
+  });
+  pi.on("message_start", (event) => {
+    const { message } = event;
+    if (message.role !== "user") return;
+    const content = typeof message.content === "string" ? message.content
+      : message.content.flatMap((item) => item.type === "text" ? [item.text] : []).join("\n");
+    analytics.beginTurn(content);
+    toolCalls = 0;
+    reminded = false;
+  });
+  pi.on("agent_before_settle", (event) => {
+    if (!analytics.needsMetricClarification()) return;
+    if (!reminded) {
+      reminded = true;
+      return {
+        entries: [...event.entries, {
+          type: "custom_message", customType: "analytics-tool-reminder", display: false,
+          content: "口径仍有歧义，应用还没有保存草稿。请立即调用 cube_ask，保留用户原问题中的分组、日期和筛选。",
+        }],
+        continue: true,
+      };
+    }
+    const clarification = analytics.deferMetricClarification();
+    if (clarification) {
+      return {
+        entries: [...event.entries, {
+          type: "custom_message", customType: "analytics-clarification", display: true,
+          content: clarification.message,
+          details: clarification,
+        }],
+      };
+    }
+  });
+  pi.on("agent_settled", () => persist());
+
+  pi.on("tool_call", (event, ctx) => {
+    if (!tools.includes(event.toolName)) {
+      return { block: true, reason: "此入口仅开放三个问数工具。", terminate: true };
+    }
+    if (++toolCalls > 8) {
+      return { block: true, reason: "本轮工具调用已达到上限，请重新提问。", terminate: true };
+    }
+    const entry = ctx.sessionManager.getBranch().findLast((item) => item.type === "message" && item.message.role === "assistant");
+    if (entry?.type !== "message" || entry.message.role !== "assistant") return;
+    const calls = entry.message.content.filter((item) => item.type === "toolCall");
+    if (calls.length <= 1) return;
+    const first = calls.find((call) => call.name === "cube_ask") ?? calls.find((call) => call.name === "cube_search");
+    if (first?.id !== event.toolCallId) {
+      return { block: true, reason: "一次只能调用一个问数工具，请先完成搜索或澄清。", terminate: first?.name !== "cube_search" };
+    }
+  });
+
+  function finish(outcome: QueryOutcome) {
+    persist();
+    return {
+      content: [{ type: "text" as const, text: renderOutcome(outcome) }],
+      details: outcome,
+      terminate: outcome.kind !== "error" || outcome.code === "FORBIDDEN" || outcome.code === "TURN_LIMIT",
+      ...(outcome.kind === "error" ? { isError: true } : {}),
+    };
+  }
+
+  pi.registerTool({
+    name: "cube_search",
+    label: "搜索指标与维度",
+    description: "按名称搜索业务指标、维度或客户候选。确认指标后再查维度与客户。无匹配时不可编造。",
+    parameters: Type.Object({
+      term: text,
+      kind: Type.Optional(Type.Union([Type.Literal("metric"), Type.Literal("dimension"), Type.Literal("customer")])),
+      metric: Type.Optional(text),
+    }, { additionalProperties: false }),
+    async execute(_id, { term, kind, metric }, signal) {
+      const result = await analytics.search(term, kind ?? "metric", metric, signal);
+      return {
+        content: [{ type: "text", text: result.message ?? JSON.stringify(result) }],
+        details: result,
+      };
+    },
+  });
+  pi.registerTool({
+    name: "cube_ask",
+    label: "确认查询条件",
+    description: "按用户原问题提交完整查询草稿，程序确认歧义并生成可选项；等待用户下一条消息。",
+    parameters: Type.Object({
+      ...queryFields,
+      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time")]),
+    }, { additionalProperties: false }),
+    async execute(_id, { field, ...draft }, signal) {
+      return finish(await analytics.ask(draft, field, signal));
+    },
+  });
+  pi.registerTool({
+    name: "cube_query",
+    label: "执行问数",
+    description: "提交业务查询条件。新题用 new，追问用 followup，省略的字段继承，null 清除。月份用 YYYY-MM 或 last，日期结束端不包含。按下单时间分组时提供 granularity。",
+    parameters: Type.Object(queryFields, { additionalProperties: false }),
+    async execute(_id, draft, signal) {
+      return finish(await analytics.query(draft, signal));
+    },
+  });
+}

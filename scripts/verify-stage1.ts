@@ -38,13 +38,13 @@ function runPostgres(sql: string, asReader = false) {
   }).trim();
 }
 
-function normalizeCubeRows(rows: Record<string, unknown>[], grouped: boolean) {
+const normalizeCubeRows = (rows: Record<string, unknown>[], grouped: boolean) => {
   return rows.map((row) => ({
     ...(grouped ? { id: Number(row[customerIdMember]), name: row[customerNameMember] } : {}),
     gross: Number(row[grossMember]),
     net: Number(row[netMember]),
   })).sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
-}
+};
 
 async function compare(label: string, sql: string, query: CubeQuery, expected: object[]) {
   const postgres = JSON.parse(runPostgres(sql, true));

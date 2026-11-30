@@ -1,0 +1,61 @@
+export type DateRange = { start: string; endExclusive: string };
+export type TimeInput = DateRange | { month: string };
+export type Sort = { field: string; direction: "asc" | "desc" };
+export type QueryPatch = {
+  mode: "new" | "followup";
+  metric?: string;
+  groupBy?: string[];
+  customer?: string | null;
+  time?: TimeInput | null;
+  granularity?: string | null;
+  sort?: Sort | null;
+  limit?: number;
+};
+export type QueryState = {
+  metric: string;
+  groupBy: string[];
+  customer?: string;
+  time?: DateRange;
+  granularity?: string;
+  sort?: Sort;
+  limit: number;
+};
+
+export const maxRows = 100;
+
+type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE";
+
+export class QueryError extends Error {
+  readonly code: QueryErrorCode;
+  constructor(code: QueryErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function normalize(text: string) {
+  return text.normalize("NFKC").trim().replace(/[。.!！?？]+$/u, "").toLowerCase();
+}
+
+function isDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function resolveRange(time: TimeInput, now: Date, timezone: string): DateRange {
+  if ("month" in time) {
+    const current = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit" }).format(now);
+    const month = time.month === "last" ? current : time.month;
+    if (!isDate(month + "-01")) throw new QueryError("INVALID_INPUT", "月份请使用 YYYY-MM 或 last");
+    const date = new Date(month + "-01T00:00:00Z");
+    if (time.month === "last") date.setUTCMonth(date.getUTCMonth() - 1);
+    const start = date.toISOString().slice(0, 10);
+    date.setUTCMonth(date.getUTCMonth() + 1);
+    return { start, endExclusive: date.toISOString().slice(0, 10) };
+  }
+  if (!isDate(time.start) || !isDate(time.endExclusive) || time.start >= time.endExclusive) {
+    throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期要晚于开始日期");
+  }
+  return { start: time.start, endExclusive: time.endExclusive };
+}

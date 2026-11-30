@@ -1,10 +1,13 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 export type CubeQuery = {
   measures: string[];
   dimensions?: string[];
-  timeDimensions?: { dimension: string; dateRange: [string, string] }[];
-  filters?: { member: string; operator: "equals" | "afterOrOnDate" | "beforeDate"; values: string[] }[];
+  timeDimensions?: { dimension: string; granularity: string }[];
+  filters?: { member: string; operator: "equals" | "contains" | "afterOrOnDate" | "beforeDate"; values: string[] }[];
+  order?: Record<string, "asc" | "desc">;
+  limit?: number;
   timezone: string;
 };
 
@@ -19,32 +22,55 @@ export function createLocalCubeClient() {
   }
   const baseUrl = "http://127.0.0.1:" + port + "/cubejs-api/v1";
 
-  async function request(path: "/meta" | "/load", query?: CubeQuery): Promise<unknown> {
+  async function request(
+    path: "/meta" | "/load",
+    query?: CubeQuery,
+    options?: { requestId?: string; signal?: AbortSignal },
+  ): Promise<unknown> {
     const now = Math.floor(Date.now() / 1000);
     const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ iat: now, exp: now + 300 })).toString("base64url");
     const unsigned = header + "." + payload;
     const signature = createHmac("sha256", secret!).update(unsigned).digest("base64url");
-    const response = await fetch(baseUrl + path, {
-      method: query ? "POST" : "GET",
-      headers: { Authorization: unsigned + "." + signature, "Content-Type": "application/json" },
-      body: query ? JSON.stringify({ query }) : undefined,
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) {
-      throw new Error("Cube " + path + " 返回 HTTP " + response.status + "：" + await response.text());
+    const timeout = AbortSignal.timeout(10000);
+    const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const requestId = options?.requestId ?? randomUUID();
+    let transientFailures = 0;
+    while (true) {
+      let response: Response;
+      try {
+        response = await fetch(baseUrl + path, {
+          method: query ? "POST" : "GET",
+          headers: { Authorization: unsigned + "." + signature, "Content-Type": "application/json", "x-request-id": requestId },
+          body: query ? JSON.stringify({ query }) : undefined,
+          signal,
+        });
+      } catch (error) {
+        if (!(error instanceof TypeError) || signal.aborted || transientFailures++ >= 1) throw error;
+        await delay(350, undefined, { signal });
+        continue;
+      }
+      if ([429, 502, 503, 504].includes(response.status) && transientFailures++ < 1) {
+        await response.body?.cancel();
+        await delay(350, undefined, { signal });
+        continue;
+      }
+      const result = await response.json().catch(() => null);
+      signal.throwIfAborted();
+      if (path === "/load" && result?.error === "Continue wait" && (response.ok || response.status === 400)) {
+        await delay(350, undefined, { signal });
+        continue;
+      }
+      if (!response.ok) throw new Error("Cube " + path + " 返回 HTTP " + response.status + "，请求 " + requestId);
+      if (!result || result.error) throw new Error("Cube " + path + " 返回错误，请求 " + requestId);
+      return result;
     }
-    const result = await response.json();
-    if (result?.error) {
-      throw new Error("Cube " + path + "：" + result.error);
-    }
-    return result;
   }
 
   return {
     meta: () => request("/meta"),
-    async load(query: CubeQuery) {
-      const response = await request("/load", query) as { data?: Record<string, unknown>[] };
+    async load(query: CubeQuery, options?: { requestId?: string; signal?: AbortSignal }) {
+      const response = await request("/load", query, options) as { data?: Record<string, unknown>[] };
       if (!Array.isArray(response?.data)) {
         throw new Error("Cube /load 返回值缺少 data 数组");
       }

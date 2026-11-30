@@ -8,7 +8,7 @@
 
 ## 开发进度
 
-已完成第 0 阶段的 Pi 启动验证和第 1 阶段的 Cube、PostgreSQL 对账。指标搜索、需求澄清和多轮查询在第 2 阶段接入 Pi。
+已完成 Pi 启动验证、Cube 与 PostgreSQL 对账，以及第 2 阶段的终端问数。终端支持指标搜索、口径澄清、真实查数和会话状态恢复。
 
 项目启动器为 Pi 指定自己的配置目录 `.pi-local/` 和问数提示词。发布包依赖固定在 Pi 1.7.0，同版本的官方源码用于读代码和调试。
 
@@ -44,6 +44,45 @@ docker pull registry-1.docker.io/cubejs/cube:v1.8.35
 docker tag registry-1.docker.io/cubejs/cube:v1.8.35 cubejs/cube:v1.8.35
 ~~~
 
+## 第 2 阶段 · 在终端问数
+
+先启动阶段 1 的服务并生成 Catalog。将 `DEEPSEEK_API_KEY` 填入本地 `.env`。若已有 `OPENAI_API_KEY`，并且 `OPENAI_API_ENDPOINT` 配的是 `https://api.deepseek.com` 或同地址的 `/v1`，也可以沿用。默认使用 `deepseek-flash`，可通过 `DEEPSEEK_MODEL` 指定 Pi 支持的其他 DeepSeek 模型。
+
+~~~powershell
+npm install --ignore-scripts
+npm run catalog:build
+npm run ask
+~~~
+
+按顺序在终端输入这些问题。回复「净收入」时，应用会沿用澄清前的客户分组条件。
+
+| 输入 | 样本结果 |
+| --- | --- |
+| 每个客户的收入是多少 | 请先选择销售总额或净收入 |
+| 净收入 | 张三 170 元、李四 55 元 |
+| 只看张三 | 170 元 |
+| 只看 2026 年 10 月 | 90 元 |
+| 去掉客户筛选 | 张三 90 元、李四 55 元 |
+| 新问题，销售总额是多少 | 240 元 |
+
+会话保存在 `.pi-local/`。输入 `/resume` 可恢复会话，用 `/tree` 回到对应分支。澄清时回复「取消」可结束本题。查询进行中可按 Esc，客户端会停止等待。数据库内部的执行上限由 PostgreSQL 查询角色的 `statement_timeout` 控制。当前练习入口使用本地 `sales` 查询范围。
+
+~~~powershell
+npm run typecheck
+npm test
+npm run verify:stage2
+npm run verify:stage2 -- --live
+~~~
+
+两条阶段 2 验收命令均查询真实 Cube 和 PostgreSQL。第一条用固定的测试模型验证工具顺序和分支恢复，第二条调用 DeepSeek。工具调用和查询结果分别保存到 `.pi-local/stage2-verification.json` 和 `.pi-local/stage2-live.json`。
+
+### 代码阅读路线
+
+1. [scripts/ask.mjs](./scripts/ask.mjs) 固定启动参数和三种工具。[扩展入口](./.pi/extensions/analytics.ts) 加载已核对的 Catalog，并组装应用和 Cube 客户端。
+2. [analytics-tools.ts](./src/adapters/pi/analytics-tools.ts) 注册 Pi 工具，提取真实用户回复，保存和恢复当前分支的状态，渲染结果。
+3. [analytics.ts](./src/application/analytics.ts) 按 [QueryState](./src/domain/query-state.ts) 合并条件，校验指标、权限和澄清状态。仅在真实查数成功后更新上一次成功条件。
+4. [query-plan.ts](./src/infrastructure/cube/query-plan.ts) 将业务字段映射成 Cube 查询。日期包含开始日，结束日从零点起排除。[client.ts](./src/infrastructure/cube/client.ts) 统一处理鉴权、等待、超时和取消。
+
 ## 本地版本
 
 | 项目 | 版本或位置 |
@@ -71,7 +110,7 @@ npm test
 npm run pi -- --no-session --extension ./tests/fixtures/phase0-smoke.ts --tools phase0_echo --provider phase0 --model local-smoke "运行本地扩展验收"
 ~~~
 
-屏幕会显示工具 `phase0_echo`、工具结果“扩展收到：Cube”和最终回复“本地工具调用通过：扩展收到：Cube”。输入 `/quit` 退出。测试扩展通过命令参数显式加载。三个实际问数工具及其白名单在阶段 2 验收。
+屏幕会显示工具 `phase0_echo`、工具结果“扩展收到：Cube”和最终回复“本地工具调用通过：扩展收到：Cube”。输入 `/quit` 退出。这个命令通过参数显式加载阶段 0 的测试扩展。
 
 ## 从官方源码跟踪
 
