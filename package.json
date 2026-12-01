@@ -12,6 +12,7 @@
     "ask:sales": "node scripts/ask.mjs --sales",
     "ask:rpc": "node scripts/ask-rpc.ts",
     "serve": "node --env-file=.env scripts/serve.ts",
+    "serve:mcp": "node --env-file=.env scripts/serve-mcp.ts",
     "catalog:build": "node --env-file=.env scripts/build-catalog.ts",
     "catalog:sales": "node --env-file=.env scripts/build-catalog.ts --sales",
     "sales:setup": "node --env-file=.env scripts/setup-sales.ts",
@@ -19,14 +20,17 @@
     "verify:stage2": "node --env-file=.env scripts/verify-stage2.mjs",
     "verify:stage3": "node --env-file=.env scripts/verify-stage3.mjs",
     "verify:stage4": "node --env-file=.env scripts/verify-stage4.mjs",
+    "verify:mcp": "node --env-file=.env scripts/verify-mcp.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "test": "node --test",
     "typecheck": "tsc --project tsconfig.json"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.7.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "openid-client": "6.9.1",
-    "typebox": "1.3.27"
+    "typebox": "1.3.27",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.7.0",

@@ -14,6 +14,7 @@ const checks = [
   { label: "阶段二：终端问数与多轮状态", args: ["--env-file=.env", "scripts/verify-stage2.mjs"], timeout: 120_000 },
   { label: "阶段三：销售分析与 Few-shot 评测", args: ["--env-file=.env", "scripts/verify-stage3.mjs"], timeout: 180_000 },
   { label: "阶段四：HTTP/SSE、RPC 与权限", args: ["--env-file=.env", "scripts/verify-stage4.mjs"], timeout: 420_000 },
+  { label: "MCP 查询与区域权限", args: ["--env-file=.env", "scripts/verify-mcp.mjs"], timeout: 120_000 },
 ];
 
 if (live) {

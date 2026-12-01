@@ -1,0 +1,63 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { Analytics } from "../../application/analytics.ts";
+import { maxRows } from "../../domain/query-state.ts";
+
+const text = z.string().trim().min(1).max(120);
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
+const time = z.union([
+  z.strictObject({ month: z.string().regex(/^(last|\d{4}-\d{2})$/u) }),
+  z.strictObject({ start: date, endExclusive: date }),
+]);
+const queryInput = z.strictObject({
+  metric: text,
+  time,
+  groupBy: z.array(text).max(6).refine((values) => new Set(values).size === values.length).optional(),
+  region: text.optional(),
+  granularity: text.optional(),
+  sort: z.strictObject({ field: text, direction: z.enum(["asc", "desc"]) }).nullable().optional(),
+  limit: z.number().int().min(1).max(maxRows).optional(),
+});
+const readOnly = { readOnlyHint: true, idempotentHint: true, destructiveHint: false, openWorldHint: false };
+
+function reply(result: { kind: string }): CallToolResult {
+  const json = JSON.stringify(result);
+  return {
+    content: [{ type: "text", text: json }],
+    structuredContent: JSON.parse(json),
+    ...(result.kind === "error" || result.kind === "cancelled" ? { isError: true } : {}),
+  };
+}
+
+export function createSalesMcp(createApp: () => Analytics, requestSignal?: AbortSignal) {
+  const server = new McpServer({ name: "pi-cube-analytics", version: "1.0.0" });
+  const signalFor = (signal: AbortSignal) => requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
+
+  server.registerTool("cube_search", {
+    description: "按名称或别名查找当前身份可用的销售指标。",
+    inputSchema: z.strictObject({ term: text }),
+    annotations: readOnly,
+  }, async ({ term }, { signal }) => reply(await createApp().search(term, "metric", undefined, signalFor(signal))));
+
+  server.registerTool("cube_dimensions", {
+    description: "列出指定指标的维度。可按名称或别名搜索维度，或按名称查找授权区域。",
+    inputSchema: z.strictObject({ metric: text, term: text.optional(), kind: z.enum(["dimension", "region"]).optional() }),
+    annotations: readOnly,
+  }, async ({ metric, term = "", kind = "dimension" }, { signal }) =>
+    reply(await createApp().search(term, kind, metric, signalFor(signal))));
+
+  server.registerTool("cube_query", {
+    description: "执行一条完整的销售查询。time.endExclusive 不包含结束日，金额以字符串返回。",
+    inputSchema: queryInput,
+    annotations: readOnly,
+  }, async (input, { signal }) => {
+    const app = createApp();
+    const result = await app.query({ mode: "new", ...input }, signalFor(signal));
+    if (result.kind !== "result") return reply(result);
+    const { query: _query, ...businessResult } = result;
+    return reply(businessResult);
+  });
+
+  return server;
+}

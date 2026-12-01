@@ -182,13 +182,33 @@ RPC 客户端在独立 Pi 子进程中发送 JSONL 请求，按请求 ID 关联�
 
 组织接入时，将 `ANALYTICS_HTTP_AUTH` 设为 `oidc`，配置 `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` 和登记在身份提供方的 `OIDC_REDIRECT_URI`。回调路径为 `/auth/callback`，用户从 `/auth/login` 发起登录。服务从已校验的 ID Token 取 `sub`，并在服务端身份目录中查询授权。例如 `ANALYTICS_HTTP_DIRECTORY='{"oidc-subject":{"regions":["east"],"accessTags":["sales"]}}'`。Cube 使用服务端签发的短期凭据执行行和成员权限。部署到组织环境时，按实际身份提供方验证回调、权限和 TLS，再开放访问。
 
-旧入口 `npm run ask:sales` 可以继续用于本地练习，HTTP 和 RPC 有各自的启动命令。MCP 和云端部署在确定调用系统及目标环境后按第四阶段方案接入。
+终端入口为 `npm run ask:sales`。HTTP、RPC 和 MCP 有各自的入口。
 
 ### 第四阶段完成情况
 
 - 已完成：Pi SDK 会话、HTTP/SSE、RPC、本地身份权限、模拟 OIDC 登录/退出、空闲会话回收和退出联动；有真实 Cube/PostgreSQL 的本地验收脚本。
 - 待接真实环境：用组织实际的 OIDC 身份提供方完成登录、回调和授权映射验收。目前 OIDC 自动化测试使用本地模拟提供方。
-- 按接入目标再做：MCP 服务，以及云端部署和多副本会话共享。项目当前是单进程本地服务，尚未配置具体调用方或云环境。
+- 待接入外部系统并确定云环境。HTTP 问数当前采用单进程会话。
+
+## MCP 查询接口
+
+完成销售数据导入和 Catalog 生成后，在本地 `.env` 配置 MCP 调用方。下例仅授权查询华东。可运行 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` 生成令牌。
+
+```dotenv
+ANALYTICS_MCP_LOCAL_USERS='[{"subject":"bi-demo","regions":["east"],"accessTags":["sales"],"token":"填入生成的令牌"}]'
+```
+
+运行 `npm run serve:mcp`，MCP 客户端使用 Streamable HTTP 连接 `http://127.0.0.1:3210/mcp`，在请求头里传 `Authorization: Bearer <令牌>`。每次请求都按令牌对应的授权执行。
+
+| 工具 | 参数示例 |
+|---|---|
+| `cube_search` 查指标 | `{"term":"收入"}` |
+| `cube_dimensions` 查指标维度 | `{"metric":"gross_revenue"}` |
+| `cube_query` 查数据 | `{"metric":"gross_revenue","time":{"month":"2026-10"},"groupBy":["region"]}` |
+
+查询结果在 `structuredContent` 中，`kind: "result"` 包含 `columns`、`rows`、`metric`、`truncated` 和 `requestId`。金额采用字符串保留精度。若指标有歧义，返回 `kind: "clarification"` 及候选，调用方选定后重新提交完整查询。被拒绝的查询返回 `kind: "error"` 及业务错误码。
+
+运行 `npm run verify:mcp`，用官方 SDK 测试客户端对华东、华南身份分别查数，并与独立 PostgreSQL SQL 对账。该命令也包含在 `npm run verify:all` 中。
 
 ## 本地版本
 

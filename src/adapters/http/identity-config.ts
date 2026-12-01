@@ -45,8 +45,8 @@ function fingerprint(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function createLocalAuth(source: string): HttpAuth {
-  const users = readConfig(source, "ANALYTICS_HTTP_LOCAL_USERS");
+export function createLocalAuth(source: string, name = "ANALYTICS_HTTP_LOCAL_USERS"): HttpAuth {
+  const users = readConfig(source, name);
   if (!Array.isArray(users) || !users.length) throw new Error("本地身份至少需要一个授权账号。");
   const tokens = new Map<string, AnalyticsIdentity>();
   const subjects = new Set<string>();
