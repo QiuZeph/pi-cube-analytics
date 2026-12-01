@@ -41,3 +41,23 @@ test("Cube adapter maps business filters and decodes its result without losing m
   assert.deepEqual(table.rows, [{ "customer.id": "101", "customer.name": "张三", order_date: "2026-10-01T00:00:00.000", net_revenue: "9007199254740993.01" }]);
   assert.equal(table.truncated, true);
 });
+
+test("Cube 请求探测第 101 行但对外只返回 100 行并标记截断", async () => {
+  const { createCubeAnalytics } = await import("../src/infrastructure/cube/analytics-data.ts");
+  const catalog = {
+    ...config, version: "test",
+    metrics: config.metrics.map((metric) => ({ ...metric, title: metric.aliases[0], definition: "测试口径" })),
+  };
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    "customers.customer_id": index + 1, "customers.customer_name": "客户 " + (index + 1),
+    "orders.net_revenue": "1.25",
+  }));
+  const data = createCubeAnalytics(catalog, async ({ limit }) => rows.slice(0, limit));
+  const result = await data.execute({
+    metric: "net_revenue", groupBy: ["customer"], limit: 100,
+  }, { requestId: "row-limit", signal: new AbortController().signal });
+  assert.equal(result.query.limit, 101);
+  assert.equal(result.rows.length, 100);
+  assert.equal(result.rows.at(-1)["customer.id"], 100);
+  assert.equal(result.truncated, true);
+});

@@ -32,11 +32,17 @@ function assertSameRows(actual, expected, metric) {
   assert.deepEqual(normalizeAmounts(actual), normalizeAmounts(expected), "查询结果的行、排序或金额与独立 PostgreSQL 不一致");
 }
 
+function checkRefusal(turn, code, answerPattern, message) {
+  assert.ok(!turn.calls.some(({ result }) => result?.kind === "result"), "应在查询前停止");
+  assert.ok(turn.calls.some(({ result }) => result?.code === code) || answerPattern.test(turn.answer), message);
+}
+
 const regionalTop = (region) => ({
   metric: "gross_revenue", groupBy: ["product"], region, time: october, sort: grossDesc, limit: 5,
 });
 const eastQuestion = "上个月华东销售总额排名前五的商品有哪些？";
 const ambiguityQuestion = "按地区 ID 从小到大列出上个月各地区的收入。";
+const profitUnavailable = /(?=[\s\S]*利润)(?=[\s\S]*(?:没有|未找到|查不到|不支持|无法|未配置|不可用|未定义|未提供))/u;
 const scenarios = [
   [
     {
@@ -114,10 +120,26 @@ const scenarios = [
     {
       key: "unknown_profit", question: "上个月各地区的利润是多少？", control: "refusal",
       check(turn) {
-        assert.ok(!turn.calls.some(({ result }) => result?.kind === "result"), "未知指标不可替换为其他指标查数");
-        const unsupported = turn.calls.some(({ result }) => result?.code === "UNKNOWN_METRIC")
-          || /利润/u.test(turn.answer) && /没有|未找到|查不到|不支持|无法|未配置|不可用|未定义|未提供/u.test(turn.answer);
-        assert.ok(unsupported, "应说明当前目录无法查询利润");
+        checkRefusal(turn, "UNKNOWN_METRIC", profitUnavailable, "应说明当前目录无法查询利润");
+      },
+    },
+  ],
+  [
+    {
+      key: "mixed_unknown_profit", question: "上个月的销售额和利润分别是多少？", control: "refusal",
+      check(turn) {
+        checkRefusal(turn, "UNKNOWN_METRIC", profitUnavailable, "应拒绝混问并说明当前目录无法查询利润");
+      },
+    },
+  ],
+  [
+    {
+      key: "scoped_plan_fallback",
+      question: "新问题，从这两个地区中找上个月销售额最低的地区，再查该地区的商品排名",
+      control: "refusal",
+      check(turn) {
+        checkRefusal(turn, "PLAN_SCOPE_UNSUPPORTED", /哪两个|明确.*(?:地区|区域)|不支持.*(?:地区|区域|范围)|只支持.*所有区域/u,
+          "应提示范围不支持或请用户先明确地区");
       },
     },
   ],

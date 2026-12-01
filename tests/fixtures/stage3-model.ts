@@ -39,6 +39,9 @@ export default function stage3Model(pi: ExtensionAPI) {
         return query({ mode: "followup", region: "华东" });
       case "找出上个月销售总额最低的地区，再列出该地区销售总额最高的前五种商品。":
         return query({ plan: { kind: "lowest_region_products", metric: gross, time: lastMonth, limit: 5 } });
+      case "新问题，从这两个地区中找上个月销售额最低的地区，再查该地区的商品排名":
+      case "上个月的销售额和利润分别是多少？":
+        return query({ mode: "new", metric: gross, groupBy: ["region"], time: lastMonth });
       case "华东 2026 年 10 月和 11 月的净收入走势是什么？按月从早到晚列出。":
         return query({
           mode: "new", metric: "net_revenue", groupBy: ["order_date"], region: "华东",

@@ -171,12 +171,16 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     }
   });
 
+  function isTerminalError(code: string | undefined) {
+    return code !== undefined && (terminalErrors.has(code) || (sales && code === "UNKNOWN_METRIC"));
+  }
+
   function finish(outcome: QueryOutcome) {
     persist();
     return {
       content: [{ type: "text" as const, text: renderOutcome(outcome) }],
       details: outcome,
-      terminate: outcome.kind !== "error" || terminalErrors.has(outcome.code) || (sales && outcome.code === "UNKNOWN_METRIC"),
+      terminate: outcome.kind !== "error" || isTerminalError(outcome.code),
       ...(outcome.kind === "error" ? { isError: true } : {}),
     };
   }
@@ -195,7 +199,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
       return {
         content: [{ type: "text", text: result.message ?? JSON.stringify(result) }],
         details: result,
-        ...(result.kind === "error" && (result.code === "FORBIDDEN" || (sales && result.code === "UNKNOWN_METRIC"))
+        ...(result.kind === "error" && (sales ? isTerminalError(result.code) : result.code === "FORBIDDEN")
           ? { terminate: true, isError: true } : {}),
       };
     },

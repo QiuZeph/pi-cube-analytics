@@ -120,6 +120,10 @@ function asError(error: unknown, requestId: string): ErrorResult {
   return { kind: "error", code: "CUBE_UNAVAILABLE", message: "Cube 查询失败，请重试。", requestId };
 }
 
+function hasTimedOut(signal?: AbortSignal) {
+  return signal?.aborted && signal.reason?.name === "TimeoutError";
+}
+
 export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dependencies) {
   const authorized = catalog.metrics.filter((metric) => canAccess(metric, accessTags));
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
@@ -178,7 +182,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
 
   function needsMetricClarification() {
     const choices = metricChoices();
-    return !state.pending && !turn.cancelled && choices.length > 1 && choices.every((metric) => canAccess(metric, accessTags));
+    return !state.pending && !turn.cancelled && choices.length > 1
+      && !salesQuestionError(turn) && choices.every((metric) => canAccess(metric, accessTags));
   }
 
   function deferMetricClarification() {
@@ -204,9 +209,10 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     let result: T;
     try {
       result = await execute();
+      options.signal.throwIfAborted();
     } catch (error) {
       const cancelled = options.signal.aborted || error instanceof QueryAborted;
-      const timedOut = cancelled && options.signal.reason?.name === "TimeoutError";
+      const timedOut = hasTimedOut(options.signal);
       const status = cancelled && !timedOut ? "cancelled" : "error";
       const errorCode = timedOut ? "TIME_LIMIT" : cancelled ? "CANCELLED" : asError(error, options.requestId).code;
       onQuery({ ...receipt(), status, errorCode });
@@ -217,9 +223,27 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
   }
 
   function unsupportedSalesMetric(text: string) {
-    if (regions.length && /利润|\bprofit\b/iu.test(text) && !mentionedMetrics(text, catalog.metrics).length) {
-      return new QueryError("UNKNOWN_METRIC", "销售目录没有定义利润指标。");
+    const profit = /利润|\bprofit\b/iu;
+    if (regions.length && profit.test(text)
+      && !mentionedMetrics(text, catalog.metrics).some((metric) => names(metric).some((name) => profit.test(name)))) {
+      return new QueryError("UNKNOWN_METRIC", "销售目录没有定义利润指标。请单独查询已定义的指标。");
     }
+  }
+
+  function salesQuestionError(active: Turn, fromPlan = false) {
+    if (!regions.length) return;
+    const question = normalize(active.originalQuestion ?? active.text);
+    const [firstStepText, secondStepText] = question.split(/再(?:查|列|找|看|统计|给)|然后|接着|随后/u, 2);
+    const referencesSubset = /[这那]\s*(?:些|几\s*个?|[一二两三四五六七八九十\d]+\s*个)\s*(?:地区|区域|大区)/u.test(firstStepText);
+    const requestsLowestRegion = secondStepText !== undefined
+      && /最低|最少|倒数第[一1]/u.test(firstStepText) && /地区|区域|大区/u.test(firstStepText);
+    const namedScope = (fromPlan || requestsLowestRegion)
+      && (active.confirmedRegion || regions.some((value) => mentionsRegion(question, value))
+        || /只在|仅在|(?:只|仅)(?:看|比较)|限定|限于|排除|剔除|不含|不包括|除外|上面|刚才/u.test(firstStepText));
+    if (referencesSubset || namedScope) {
+      return new QueryError("PLAN_SCOPE_UNSUPPORTED", "当前两步查询只支持在所有区域中比较。请改查所有区域，或分别查询指定区域。");
+    }
+    return unsupportedSalesMetric(question);
   }
 
   async function prepare(patch: QueryPatch, options: RequestOptions, fromPlan = false): Promise<
@@ -227,7 +251,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
   > {
     const base = patch.mode === "followup" ? state.last : undefined;
     if (patch.mode === "followup" && !base) throw new QueryError("INVALID_INPUT", "当前分支还没有可追问的成功查询");
-    const unsupported = unsupportedSalesMetric(turn.originalQuestion ?? turn.text);
+    const unsupported = salesQuestionError(turn, fromPlan);
     if (unsupported) throw unsupported;
     const mentioned = metricChoices();
     if (mentioned.some((metric) => !canAccess(metric, accessTags))) {
@@ -364,9 +388,11 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     const draftKey = regions.length ? requestKey(draft) : undefined;
     const repeated = rejectRepeatedRequest(active, draftKey);
     if (repeated) return repeated;
+    let querySignal: AbortSignal | undefined;
     executing = true;
     try {
-      const options = { requestId, signal: signalForTurn(signal, active) };
+      querySignal = signalForTurn(signal, active);
+      const options = { requestId, signal: querySignal };
       const checkCustomer = !active.resumed || "customer" in correction;
       if (draft.customer && checkCustomer && !mentionsCustomer(active.text, draft.customer)
           && !mentionsCustomer(active.originalQuestion ?? "", draft.customer)) {
@@ -374,6 +400,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       }
       const prepared = await prepare(draft, options);
       if (signal.aborted || turn !== active) return cancelled;
+      querySignal.throwIfAborted();
       if ("kind" in prepared) {
         const { resolvedMetric, ...clarification } = prepared;
         const nextDraft = resolvedMetric ? { ...draft, metric: resolvedMetric } : draft;
@@ -414,6 +441,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       active.requests++;
       const table = await observeQuery(queryState, options, () => data.execute(queryState, options));
       if (signal.aborted || turn !== active) return cancelled;
+      querySignal.throwIfAborted();
       state = { ...state, last: queryState, repair: undefined };
       return {
         ...table, kind: "result", requestId, catalogVersion: catalog.version, state: queryState,
@@ -423,7 +451,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelledResult(error);
-      if (regions.length && error instanceof QueryAborted) {
+      if (hasTimedOut(querySignal)) {
         return asError(new QueryError("TIME_LIMIT", "本轮销售问数已达到 30 秒上限。"), requestId);
       }
       if (error instanceof QueryError && error.code === "INVALID_INPUT") active.failedRequest = draftKey;
@@ -453,22 +481,16 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     if (repeated) return repeated;
     let requestId = randomUUID();
     const steps: PlanStep[] = [];
+    let deadline: AbortSignal | undefined;
     executing = true;
     try {
       if (!regions.length || plan.kind !== "lowest_region_products") {
         throw new QueryError("INVALID_INPUT", "仅销售目录支持先找最低区域再查商品排名。");
       }
-      const question = normalize(active.originalQuestion ?? active.text);
-      const firstStepText = question.split(/再(?:查|列|找|看|统计|给)|然后|接着|随后/u)[0];
-      const referencesSubset = /[这那]\s*(?:些|几\s*个?|[一二两三四五六七八九十\d]+\s*个)\s*(?:地区|区域|大区)/u.test(firstStepText);
-      if (active.confirmedRegion || referencesSubset || regions.some((value) => mentionsRegion(question, value))
-        || /只在|仅在|(?:只|仅)(?:看|比较)|限定|限于|排除|剔除|不含|不包括|除外|上面|刚才/u.test(firstStepText)) {
-        throw new QueryError("PLAN_SCOPE_UNSUPPORTED", "该两步查询只支持在所有区域中比较。请改查所有区域，或分别查询指定区域。");
-      }
       if (!Number.isInteger(plan.limit) || plan.limit < 1 || plan.limit > maxRows) {
         throw new QueryError("INVALID_INPUT", "计划的 limit 超出允许范围。", "limit");
       }
-      const deadline = signalForTurn(signal, active);
+      deadline = signalForTurn(signal, active);
       const first = await prepare({
         mode: "new", metric: plan.metric, time: plan.time, groupBy: ["region"],
         sort: { field: plan.metric, direction: "asc" }, limit: 1,
@@ -509,7 +531,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       if (signal.aborted || turn !== active) return cancelledResult(error);
       if (error instanceof QueryError && error.code === "INVALID_INPUT") active.failedRequest = planKey;
       active.errors++;
-      if (error instanceof QueryAborted || (error instanceof Error && error.name === "TimeoutError" && performance.now() - active.startedAt >= salesTurnTimeoutMs - 1)) {
+      if (hasTimedOut(deadline)) {
         return asError(new QueryError("TIME_LIMIT", "两步查询已达到 30 秒总时限。"), requestId);
       }
       return asError(error, requestId);
@@ -531,9 +553,9 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     },
     async search(term: string, kind: "metric" | "dimension" | "customer" | "region", metricId?: string, signal = new AbortController().signal) {
       const text = normalize(term);
+      const unsupported = salesQuestionError(turn) ?? (kind === "metric" ? unsupportedSalesMetric(text) : undefined);
+      if (unsupported) return { kind: "error", code: unsupported.code, message: unsupported.message };
       if (kind === "metric") {
-        const unsupported = unsupportedSalesMetric(text);
-        if (unsupported) return { kind: "error", code: unsupported.code, message: unsupported.message };
         const exact = authorized.filter((metric) => names(metric).includes(text));
         const metrics = exact.length ? exact : authorized.filter((metric) => names(metric).some((name) => name.includes(text)));
         if (metrics.length > 1 && !turn.searchChoices) turn.searchChoices = metrics;

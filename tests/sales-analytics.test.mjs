@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import salesConfig from "../config/catalog.sales.zh-CN.json" with { type: "json" };
 import { createAnalytics } from "../src/application/analytics.ts";
@@ -6,7 +7,7 @@ import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.t
 import { buildCatalog } from "../src/infrastructure/cube/catalog.ts";
 
 function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gross_revenue: "305.00" }],
-  { onQuery, secondStepError } = {}) {
+  { onQuery, onExecute, secondStepError } = {}) {
   const catalog = {
     version: "sales-v1", timezone: "Asia/Shanghai",
     metrics: [{
@@ -31,6 +32,7 @@ function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gros
       async lookupCustomers() { throw new Error("销售场景没有开放客户维度"); },
       async execute(state, options) {
         requests.push({ state, options });
+        await onExecute?.(state, options);
         if (secondStepError && requests.length === 2) throw secondStepError;
         return {
           rows: state.groupBy.includes("region") ? firstRows : [{ "product.id": "p06", gross_revenue: "120.00" }],
@@ -137,6 +139,20 @@ test("目录没有利润指标时拒绝用销售额替代，也不返回收入�
   assert.equal(requests.length, 0);
 });
 
+test("销售额和利润混问时各入口都说明利润未定义且不查数", async () => {
+  const { app, requests } = setup();
+  const draft = { mode: "new", metric: "gross_revenue", time: { month: "last" }, groupBy: ["region"] };
+  app.beginTurn("上个月的销售额和利润分别是多少？");
+  const results = [
+    await app.search("销售额", "metric"),
+    await app.ask(draft, "metric"),
+    await app.query(draft),
+  ];
+  assert.deepEqual(results.map(({ code }) => code), ["UNKNOWN_METRIC", "UNKNOWN_METRIC", "UNKNOWN_METRIC"]);
+  assert.ok(results.every(({ message }) => /利润/u.test(message)));
+  assert.equal(requests.length, 0);
+});
+
 test("同一轮的两步计划串行执行，第二步仅使用第一步返回的标准区域", async () => {
   const { app, requests } = setup();
   app.beginTurn("先找上个月销售额最低的区域，再查该区域产品排名");
@@ -186,6 +202,44 @@ test("两步计划遇到指代的区域子集时不发出查询", async () => {
   const result = await app.runPlan({ kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 });
   assert.equal(requests.length, 0);
   assert.equal(result.code, "PLAN_SCOPE_UNSUPPORTED");
+});
+
+test("限定地区的两步问题改走普通查询或澄清入口仍不会扩大范围", async () => {
+  const { app, requests } = setup();
+  const draft = { mode: "new", metric: "gross_revenue", time: { month: "last" }, groupBy: ["region"] };
+  for (const question of [
+    "新问题，从这两个地区中找上个月销售额最低的地区，再查该地区的商品排名",
+    "只在华东和华南里找上个月销售额最低的地区，再查该地区的商品排名",
+  ]) {
+    app.beginTurn(question);
+    const results = [await app.ask(draft, "region"), await app.query(draft)];
+    assert.deepEqual(results.map(({ code }) => code), ["PLAN_SCOPE_UNSUPPORTED", "PLAN_SCOPE_UNSUPPORTED"]);
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("只查华东并按月展示时仍可完成普通查询", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("先看上个月华东的销售额，再列出每月金额");
+  const result = await app.query({ mode: "new", metric: "gross_revenue", time: { month: "last" },
+    groupBy: ["order_date"], granularity: "month" });
+  assert.equal(result.kind, "result");
+  assert.equal(requests[0].state.region, "east");
+});
+
+test("销售回合耗尽 30 秒预算时取消第一步且不启动第二步", async (t) => {
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  const { app, requests } = setup(undefined, undefined, {
+    onExecute: (_state, { signal }) => delay(1000, undefined, { signal }),
+  });
+  app.beginTurn("找上个月销售额最低的地区，再查商品排名");
+  elapsed = 29_980;
+  const result = await app.runPlan({ kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].options.signal.aborted, true);
+  assert.equal(result.code, "TIME_LIMIT");
+  assert.equal(app.getState().last, undefined);
 });
 
 test("重复无效的两步计划在第二次提交时就结束本轮", async () => {
