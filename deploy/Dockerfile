@@ -13,6 +13,7 @@ COPY package.json ./
 COPY config/ ./config/
 COPY prompts/ ./prompts/
 COPY src/ ./src/
+COPY db/mysql/ ./db/mysql/
 COPY scripts/build-catalog.ts scripts/serve.ts scripts/serve-mcp.ts ./scripts/
 RUN mkdir catalog .pi-local && chown node:node catalog .pi-local
 USER node

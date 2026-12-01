@@ -1,0 +1,21 @@
+name: pi-cube-release
+services:
+  mysql:
+    image: mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+    environment:
+      MYSQL_DATABASE: ${CATALOG_MYSQL_DATABASE:-catalog}
+      MYSQL_USER: catalog
+      MYSQL_PASSWORD: ${CATALOG_MYSQL_PASSWORD:?Set the catalog database password}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:${CATALOG_MYSQL_PORT:-33306}:3306"
+    volumes:
+      - catalog-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u catalog -D \"$$MYSQL_DATABASE\" -se 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+      start_period: 20s
+volumes:
+  catalog-data:
