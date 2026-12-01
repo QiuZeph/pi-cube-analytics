@@ -1,5 +1,6 @@
 cubes:
   - name: sales_orders
+    public: false
     sql_table: sales.orders
     joins:
       - name: sales_regions

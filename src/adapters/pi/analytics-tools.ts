@@ -26,6 +26,7 @@ const queryFields = {
 };
 const salesQueryFields = {
   ...queryFields,
+  productId: Type.Optional(Type.Union([text, Type.Null()], { description: "已确认的商品 ID，全部商品传 null。" })),
   region: Type.Optional(Type.Union([text, Type.Null()], { description: "销售区域使用用户提到的名称或目录 ID，清空传 null。" })),
 };
 const salesPlan = Type.Object({
@@ -71,6 +72,7 @@ function renderOutcome(result: QueryOutcome) {
     "口径 " + result.metric.definition + "（" + result.metric.unit + "）",
     "时间 " + time + "（" + result.timezone + "）",
     ...(result.state.customer ? ["客户 ID " + result.state.customer] : []),
+    ...(result.productLabel ? ["商品 " + result.productLabel] : []),
     ...(result.regionLabel ? ["区域 " + result.regionLabel] : []),
     ...(result.truncated ? ["结果已截断，显示前 " + result.rows.length + " 行。"] : []),
     "请求号 " + result.requestId,

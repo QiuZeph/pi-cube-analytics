@@ -16,6 +16,9 @@ export default function stage4HttpModel(pi: ExtensionAPI) {
         { stopReason: "toolUse" });
     }
     const draft: Parameters<typeof fauxToolCall>[1] = question === "销售总额" ? { mode: "new" }
+      : question === "查 2026 年 10 月华东商品 p01 的净收入"
+        ? { mode: "new", metric: "net_revenue", region: "east", productId: "p01", time: { month } }
+      : question === "改查全部商品的净收入" ? { mode: "followup", productId: null }
       : question === "去掉区域筛选" || question === "改查全国" ? { mode: "followup", region: null }
         : { mode: "new", metric: "gross_revenue", groupBy: ["region"], time: { month },
           ...(question === "只查华南销售额" ? { region: "south" } : {}),

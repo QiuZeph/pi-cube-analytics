@@ -9,7 +9,7 @@ import { createAnalyticsServer } from "../src/adapters/http/server.ts";
 import { createLocalMcpServer } from "../src/adapters/mcp/local-server.ts";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
 import stage4HttpModel from "../tests/fixtures/stage4-http-model.ts";
-import { exactAmount, postgresAnswers, postgresGrossByRegion } from "./verification/stage3-postgres.mjs";
+import { exactAmount, postgresAnswers, postgresEastNetTotals, postgresGrossByRegion } from "./verification/stage3-postgres.mjs";
 
 const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && args[0] === "--live", "用法：npm run verify:mcp [-- --live]");
@@ -26,6 +26,7 @@ const users = ["east", "south"].map((region) => ({
 }));
 const expected = postgresAnswers();
 const expectedRegions = postgresGrossByRegion();
+const eastNet = postgresEastNetTotals();
 const normalize = (rows) => rows.map((row) => ({ ...row, gross_revenue: exactAmount(row.gross_revenue) }));
 const credentials = JSON.stringify(users);
 const mcp = (await createLocalMcpServer(credentials)).listen(0, "127.0.0.1");
@@ -114,8 +115,35 @@ try {
       const rejected = await ask("只查" + opposite + "销售额");
       assert.equal(rejected.some(({ type }) => type === "result"), false);
       assert.equal(rejected.find(({ type }) => type === "error")?.code, "FORBIDDEN", JSON.stringify(rejected));
+      const keyboardQuestion = "查 2026 年 10 月华东商品 p01 的净收入";
+      const keyboardInput = { metric: "net_revenue", time: input.time, region: "east", productId: "p01" };
+      const mcpKeyboard = await call("cube_query", keyboardInput);
+      const piKeyboardEvents = await ask(keyboardQuestion);
+      const productChecks = [];
+      if (region === "east") {
+        const allInput = { metric: keyboardInput.metric, time: keyboardInput.time, region: keyboardInput.region };
+        const mcpAll = await call("cube_query", allInput);
+        const piAllEvents = await ask("改查全部商品的净收入");
+        for (const [mcpResult, piEvents, productId, expectedNet, pinned] of [
+          [mcpKeyboard, piKeyboardEvents, "p01", eastNet.keyboard, "285"],
+          [mcpAll, piAllEvents, undefined, eastNet.all, "1536"],
+        ]) {
+          const pi = piEvents.find(({ type }) => type === "result");
+          assert.equal(mcpResult.kind, "result", JSON.stringify(mcpResult));
+          assert.deepEqual(pi?.rows, mcpResult.rows, JSON.stringify(piEvents));
+          assert.equal(pi.scope.productId, productId);
+          assert.equal(mcpResult.state.productId, productId);
+          assert.equal(pi.scope.region, "east");
+          assert.equal(exactAmount(expectedNet.rows[0].net_revenue), pinned);
+          assert.equal(exactAmount(mcpResult.rows[0].net_revenue), pinned);
+          productChecks.push({ productId, rows: mcpResult.rows, postgres: expectedNet, mcpRequestId: mcpResult.requestId, piRequestId: pi.requestId });
+        }
+      } else {
+        assert.equal(mcpKeyboard.code, "FORBIDDEN");
+        assert.equal(piKeyboardEvents.find(({ type }) => type === "error")?.code, "FORBIDDEN", JSON.stringify(piKeyboardEvents));
+      }
       report.push({ region, rows: grouped.rows, postgres: expectedRows, catalogVersion: grouped.catalogVersion,
-        mcpRequestId: grouped.requestId, piRequests, clarification: clarification.field, deniedCode: "FORBIDDEN" });
+        mcpRequestId: grouped.requestId, piRequests, clarification: clarification.field, deniedCode: "FORBIDDEN", productChecks });
       console.log("HTTP/SSE", region, "澄清、查数、追问与 MCP/PostgreSQL 对账通过，越区请求被拒绝。");
     } finally {
       await client.close();

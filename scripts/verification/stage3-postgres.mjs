@@ -73,6 +73,13 @@ GROUP BY r.region_id, r.region_name
 ORDER BY r.region_id ASC` }).grossByRegion.rows;
 }
 
+export function postgresEastNetTotals() {
+  const total = `SELECT ${net}::numeric(38,2)::text AS net_revenue
+${sales}
+WHERE ${october} AND o.region_id = 'east'`;
+  return readAnswers({ all: total, keyboard: total + " AND i.product_id = 'p01'" });
+}
+
 function grossTotal(region) {
   return `SELECT ${amount}::numeric(38,2)::text AS gross_revenue
 ${sales}

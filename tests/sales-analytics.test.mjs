@@ -266,14 +266,15 @@ test("两步查询按实际区域 ID 排序和传参，不依赖 Catalog 的分�
   const catalog = buildCatalog(config, { cubes: [{
     measures: config.metrics.map(({ member, aliases }) =>
       ({ name: member, title: aliases[0], description: aliases[0], type: "number" })),
-    dimensions: config.dimensions.flatMap(({ members }) => members.map(({ member, type }) => ({ name: member, type }))),
+    dimensions: config.metrics.flatMap(({ view }) => config.dimensions.flatMap(({ members }) =>
+      members.map(({ member, type }) => ({ name: view + "." + member, type })))),
   }] });
   const queries = [];
   const data = createCubeAnalytics(catalog, async (query) => {
     queries.push(query);
     return queries.length === 1
-      ? [{ "sales_regions.region_name": "华北", "sales_orders.region_id": "north", "sales_items.gross_revenue": "305" }]
-      : [{ "sales_products.product_name": "摄像头", "sales_products.product_id": "p06", "sales_items.gross_revenue": "120" }];
+      ? [{ "sales_gross.region_name": "华北", "sales_gross.region_id": "north", "sales_gross.gross_revenue": "305" }]
+      : [{ "sales_gross.product_name": "摄像头", "sales_gross.product_id": "p06", "sales_gross.gross_revenue": "120" }];
   });
   const app = createAnalytics({ catalog: data.catalog, data, accessTags: ["sales"], now: () => new Date("2026-11-30") });
   app.beginTurn("找上个月销售额最低的地区，再查商品排名");
@@ -281,9 +282,9 @@ test("两步查询按实际区域 ID 排序和传参，不依赖 Catalog 的分�
   assert.equal(result.kind, "result");
   assert.equal(result.steps[0].rows[0]["region.id"], "north");
   assert.equal(result.rows[0]["product.id"], "p06");
-  assert.deepEqual(queries[0].order, { "sales_items.gross_revenue": "asc", "sales_orders.region_id": "asc" });
-  assert.deepEqual(queries[1].order, { "sales_items.gross_revenue": "desc", "sales_products.product_id": "asc" });
-  assert.deepEqual(queries[1].filters[0], { member: "sales_orders.region_id", operator: "equals", values: ["north"] });
+  assert.deepEqual(queries[0].order, { "sales_gross.gross_revenue": "asc", "sales_gross.region_id": "asc" });
+  assert.deepEqual(queries[1].order, { "sales_gross.gross_revenue": "desc", "sales_gross.product_id": "asc" });
+  assert.deepEqual(queries[1].filters[0], { member: "sales_gross.region_id", operator: "equals", values: ["north"] });
 });
 
 test("第二步失败仍记录已经执行的两步和第一步的行数及各自耗时", async () => {

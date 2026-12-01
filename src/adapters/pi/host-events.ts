@@ -41,9 +41,9 @@ export function hostError(code: string) {
 }
 
 function scopeOf(state: QueryState) {
-  const { metric, groupBy, customer, region, time, granularity, sort, limit } = state;
+  const { metric, groupBy, customer, region, productId, time, granularity, sort, limit } = state;
   return {
-    metric, groupBy: [...groupBy], customer, region,
+    metric, groupBy: [...groupBy], customer, region, ...(productId ? { productId } : {}),
     time: time && { start: time.start, endExclusive: time.endExclusive }, granularity,
     sort: sort && { field: sort.field, direction: sort.direction }, limit,
   };
@@ -88,7 +88,7 @@ export function publishOutcome(outcome: Outcome, bufferedText = "") {
         rows: outcome.rows.map((row) => Object.fromEntries(columns.map(({ key }) => [key, row[key]]))),
         metric: { id, title, definition, unit }, time: scope.time, scope,
         requestId: outcome.requestId, catalogVersion: outcome.catalogVersion, timezone: outcome.timezone,
-        regionLabel: outcome.regionLabel, truncated: outcome.truncated, steps: stepsOf(outcome),
+        regionLabel: outcome.regionLabel, ...(outcome.productLabel ? { productLabel: outcome.productLabel } : {}), truncated: outcome.truncated, steps: stepsOf(outcome),
       };
     }
     case "candidates":

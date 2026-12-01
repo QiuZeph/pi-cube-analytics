@@ -51,8 +51,8 @@ test("MCP discovers read-only tools, restricts dimensions and returns structured
   const calls = [];
   const { url, connect } = await start(t, (identity, query) => {
     calls.push([identity.subject, query]);
-    const region = query.filters.find(({ member }) => member === "sales_orders.region_id").values[0];
-    return [{ "sales_orders.region_id": region, "sales_regions.region_name": region, "sales_items.gross_revenue": "12.34" }];
+    const region = query.filters.find(({ member }) => member === "sales_gross.region_id").values[0];
+    return [{ "sales_gross.region_id": region, "sales_gross.region_name": region, "sales_gross.gross_revenue": "12.34" }];
   });
   assert.equal((await fetch(url)).status, 401);
   assert.equal((await fetch(url, { headers: { Origin: "https://invalid.example", Authorization: "Bearer " + users[0].token } })).status, 403);
@@ -82,7 +82,7 @@ test("MCP discovers read-only tools, restricts dimensions and returns structured
     assert.equal(result.structuredContent.rows[0]["region.id"], id);
     assert.equal(result.structuredContent.rows[0].gross_revenue, "12.34");
     assert.equal(result.structuredContent.metric.unit, "CNY");
-    assert.doesNotMatch(JSON.stringify(result), /sales_items|sales_orders|credential/u);
+    assert.doesNotMatch(JSON.stringify(result), /sales_gross|sales_net|sales_items|sales_orders|credential/u);
   }
   assert.equal((await call(east, "cube_query", { ...input, region: "south" })).structuredContent.code, "FORBIDDEN");
   assert.equal((await call(east, "cube_query", { ...input, metric: "收入" })).structuredContent.kind, "clarification");

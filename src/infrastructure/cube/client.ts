@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import salesCatalog from "../../../config/catalog.sales.zh-CN.json" with { type: "json" };
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { QueryAborted, QueryError, type ServerCancellation } from "../../domain/query-state.ts";
+import { resolveDimension } from "./catalog.ts";
 
 export type CubeQuery = {
   measures: string[];
@@ -16,11 +17,11 @@ export type CubeQuery = {
 
 function salesClaims(identity: AnalyticsIdentity) {
   const metrics = salesCatalog.metrics.filter(({ accessTags }) => accessTags.every((tag) => identity.accessTags.includes(tag)));
-  const dimensionIds = new Set(metrics.flatMap(({ allowedGroupBy, allowedFilters }) => [...allowedGroupBy, ...allowedFilters]));
-  const members = [...new Set([
-    ...metrics.map(({ member }) => member),
-    ...salesCatalog.dimensions.filter(({ id }) => dimensionIds.has(id)).flatMap(({ members }) => members.map(({ member }) => member)),
-  ])];
+  const members = [...new Set(metrics.flatMap((metric) => {
+    const ids = new Set([...metric.allowedGroupBy, ...metric.allowedFilters]);
+    return [metric.member, ...salesCatalog.dimensions.filter(({ id }) => ids.has(id))
+      .flatMap((dimension) => resolveDimension(dimension, metric.view).members.map(({ member }) => member))];
+  }))];
   const regions = salesCatalog.dimensions.find(({ id }) => id === "region")!.values!
     .map(({ id }) => id).filter((id) => identity.regions.includes(id));
   return { scope: "sales", sub: identity.subject, regions, members };

@@ -29,7 +29,7 @@ function scopeOf(value: unknown) {
   if (!value || typeof value !== "object") return undefined;
   const scope = fields(value);
   return {
-    ...selectFields(scope, ["mode", "metric", "customer", "region", "granularity", "limit", "kind", "field", "workflow"]),
+    ...selectFields(scope, ["mode", "metric", "customer", "region", "productId", "granularity", "limit", "kind", "field", "workflow"]),
     groupBy: strings(scope.groupBy),
     time: scope.time === null ? null : selectFields(scope.time, ["month", "start", "endExclusive"]),
     sort: scope.sort === null ? null : selectFields(scope.sort, ["field", "direction"]),

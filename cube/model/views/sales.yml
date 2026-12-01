@@ -1,0 +1,21 @@
+views:
+  - name: sales_gross
+    cubes:
+      - join_path: sales_items
+        includes: [gross_revenue]
+      - join_path: sales_items.sales_orders
+        includes: [order_date, region_id]
+      - join_path: sales_items.sales_orders.sales_regions
+        includes: [region_name]
+      - join_path: sales_items.sales_products
+        includes: [product_id, product_name]
+  - name: sales_net
+    cubes:
+      - join_path: sales_items
+        includes: [net_revenue]
+      - join_path: sales_items.sales_orders
+        includes: [order_date, region_id]
+      - join_path: sales_items.sales_orders.sales_regions
+        includes: [region_name]
+      - join_path: sales_items.sales_products
+        includes: [product_id, product_name]

@@ -75,10 +75,10 @@ test("clearing the explicit region retains the application scope filter", async 
   assert.equal(result.kind, "result");
   assert.equal(result.state.region, undefined);
   assert.equal(result.regionLabel, "授权区域");
-  const filters = queries.map(({ filters }) => filters.filter(({ member }) => member === "sales_orders.region_id"));
+  const filters = queries.map(({ filters }) => filters.filter(({ member }) => member === "sales_gross.region_id"));
   assert.deepEqual(filters, [
-    [{ member: "sales_orders.region_id", operator: "equals", values: ["east"] }],
-    [{ member: "sales_orders.region_id", operator: "equals", values: ["east"] }],
+    [{ member: "sales_gross.region_id", operator: "equals", values: ["east"] }],
+    [{ member: "sales_gross.region_id", operator: "equals", values: ["east"] }],
   ]);
 });
 
@@ -115,14 +115,14 @@ test("Cube client sends the same short-lived scoped JWT for load and cancellatio
   try {
     const client = createLocalCubeClient(identity);
     await client.meta();
-    await assert.rejects(client.load({ measures: ["sales_items.gross_revenue"], timezone: "Asia/Shanghai" }, {
+    await assert.rejects(client.load({ measures: ["sales_gross.gross_revenue"], timezone: "Asia/Shanghai" }, {
       requestId, signal: abort.signal,
     }), { name: "AbortError", serverCancellation: "acknowledged" });
     assert.equal(auth.get("POST"), auth.get("DELETE"));
     const token = claims(auth.get("POST"));
     assert.equal(token.sub, identity.subject);
     assert.deepEqual(token.regions, ["east"]);
-    assert.ok(token.members.includes("sales_items.gross_revenue"));
+    assert.ok(token.members.includes("sales_gross.gross_revenue"));
     assert.ok(token.exp > token.iat && token.exp - token.iat <= 300);
     assert.equal(claims(auth.get("GET")).regions, undefined);
   } finally {

@@ -5,11 +5,13 @@ const salesCatalog = require('./catalog.sales.zh-CN.json');
 const regionDimension = salesCatalog.dimensions.find(({ id }) => id === 'region');
 const timeDimension = salesCatalog.dimensions.find(({ id }) => id === 'order_date');
 const regions = new Set(regionDimension.values.map(({ id }) => id));
-const measures = new Set(salesCatalog.metrics.map(({ member }) => member));
-const members = new Set([
-  ...measures, ...salesCatalog.dimensions.flatMap(({ members }) => members.map(({ member }) => member)),
-]);
-const timeOrderMembers = new Set(timeDimension.granularities.map((unit) => `${timeDimension.filterMember}.${unit}`));
+const measures = new Map(salesCatalog.metrics.map((metric) => [metric.member, metric]));
+const qualify = (view, member) => view + '.' + member;
+const members = new Set(salesCatalog.metrics.flatMap(({ member, view, allowedGroupBy, allowedFilters }) => [
+  member, ...salesCatalog.dimensions
+    .filter(({ id }) => allowedGroupBy.includes(id) || allowedFilters.includes(id))
+    .flatMap(({ members }) => members.map(({ member }) => qualify(view, member))),
+]));
 
 function deny() {
   throw new CubejsHandlerError(403, 'Forbidden', 'Cube access denied');
@@ -51,10 +53,14 @@ module.exports = {
   queryRewrite(query, { securityContext }) {
     if (!isRestricted(securityContext)) return query;
     validateScope(securityContext);
-    const allowed = new Set(securityContext.members);
+    const metric = measures.get(query.measures?.[0]);
+    if (!metric || query.measures.length !== 1) deny();
+    const allowed = new Set(securityContext.members.filter((member) => member.startsWith(metric.view + '.')));
+    const timeMember = qualify(metric.view, timeDimension.filterMember);
+    const regionMember = qualify(metric.view, regionDimension.filterMember);
     const canSort = (member) => allowed.has(member)
-      || (timeOrderMembers.has(member) && allowed.has(timeDimension.filterMember));
-    if (!query.measures?.length || !query.measures.every((member) => measures.has(member) && allowed.has(member))
+      || (allowed.has(timeMember) && timeDimension.granularities.some((unit) => member === timeMember + '.' + unit));
+    if (!allowed.has(metric.member) || !allowed.has(regionMember)
         || query.dimensions?.some((member) => !allowed.has(member))
         || query.timeDimensions?.some(({ dimension }) => !allowed.has(dimension))
         || query.filters?.some((filter) => !allowedFilter(filter, allowed))
@@ -63,7 +69,7 @@ module.exports = {
 
     // A new top-level filter is ANDed with every supplied filter, including nested OR groups.
     query.filters = [...(query.filters ?? []), {
-      member: regionDimension.filterMember, operator: 'equals', values: securityContext.regions,
+      member: regionMember, operator: 'equals', values: securityContext.regions,
     }];
     return query;
   },

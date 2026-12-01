@@ -1,5 +1,6 @@
 cubes:
   - name: sales_regions
+    public: false
     sql_table: sales.regions
     dimensions:
       - name: region_id

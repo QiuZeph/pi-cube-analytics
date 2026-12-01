@@ -28,6 +28,7 @@ type Result = AnalyticsTable & {
   metric: { id: string; title: string; definition: string; unit: string };
   timezone: string;
   regionLabel?: string;
+  productLabel?: string;
   steps?: PlanStep[];
 };
 type PlanStep = Pick<AnalyticsTable, "rows" | "query"> & {
@@ -370,6 +371,13 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     if (region && (!metric.allowedFilters.includes("region") || !regions.some(({ id }) => id === region))) {
       throw new QueryError("INVALID_INPUT", "此指标或目录未开放该区域筛选。", "region");
     }
+    const productId = patch.productId === null ? undefined : patch.productId ?? base?.productId;
+    if (productId !== undefined) {
+      if (!metric.allowedFilters.includes("product")) throw new QueryError("INVALID_INPUT", "此指标不支持商品筛选", "productId");
+      if (typeof productId !== "string" || !productId.trim() || productId !== productId.trim() || productId.length > 120) {
+        throw new QueryError("INVALID_INPUT", "请提供有效的商品 ID", "productId");
+      }
+    }
     const limit = patch.limit ?? base?.limit ?? 20;
     if (!Number.isInteger(limit) || limit < 1 || limit > maxRows) {
       throw new QueryError("INVALID_INPUT", "limit 需为 1 到 " + maxRows + " 的整数", "limit");
@@ -395,7 +403,8 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     if (!customerId && metric.requiredFilters.includes("customer")) {
       throw new QueryError("INVALID_INPUT", "此指标需要提供客户名称或 ID", "customer");
     }
-    return { metric, state: { metric: metric.id, groupBy, customer: customerId, ...(region ? { region } : {}), time, granularity, sort, limit } };
+    return { metric, state: { metric: metric.id, groupBy, customer: customerId, ...(region ? { region } : {}),
+      ...(productId ? { productId } : {}), time, granularity, sort, limit } };
   }
 
   async function run(
@@ -475,6 +484,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
             "分组 " + (dimensions.join("、") || "汇总") + (granularity ? "（" + granularity + "）" : ""),
             "客户 " + (customer ?? "全部"),
             ...(region || allowedRegions ? ["区域 " + (regionLabel(region) ?? region)] : []),
+            ...(metric.allowedFilters.includes("product") ? ["商品 " + (queryState.productId ?? "全部商品")] : []),
             ...(sort ? ["排序 " + sort.field + " " + sort.direction] : []),
             "最多 " + limit + " 行",
           ].join("\n"),
@@ -495,6 +505,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         metric: { id: metric.id, title: metric.aliases[0], definition: metric.definition, unit: metric.unit },
         timezone: catalog.timezone,
         regionLabel: regionLabel(queryState.region),
+        ...(metric.allowedFilters.includes("product") ? { productLabel: queryState.productId ?? "全部商品" } : {}),
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelledResult(error);
@@ -573,6 +584,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         ...table, kind: "result", requestId, catalogVersion: catalog.version, state: second.state, steps,
         metric: { id: metric.id, title: metric.aliases[0], definition: metric.definition, unit: metric.unit }, timezone: catalog.timezone,
         regionLabel: regionLabel(region),
+        ...(metric.allowedFilters.includes("product") ? { productLabel: "全部商品" } : {}),
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelledResult(error);

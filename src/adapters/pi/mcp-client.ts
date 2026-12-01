@@ -68,10 +68,10 @@ export function createPiMcpClient(createApp: () => Analytics) {
   const execute: AnalyticsData["execute"] = async (state, { requestId, signal }) => {
     let response: unknown;
     try {
-      const { metric, groupBy, time, region, granularity, sort, limit } = state;
+      const { metric, groupBy, time, region, productId, granularity, sort, limit } = state;
       response = await call("cube_query", {
         metric, groupBy, time, limit, sort: sort ?? null,
-        ...(region ? { region } : {}), ...(granularity ? { granularity } : {}),
+        ...(productId ? { productId } : {}), ...(region ? { region } : {}), ...(granularity ? { granularity } : {}),
       }, signal, requestId);
     } catch {
       if (signal.aborted) throw new QueryAborted(requestId, "unconfirmed");

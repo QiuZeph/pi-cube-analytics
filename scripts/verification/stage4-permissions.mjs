@@ -6,14 +6,14 @@ import { createCubeAnalytics } from "../../src/infrastructure/cube/analytics-dat
 import { buildCatalog } from "../../src/infrastructure/cube/catalog.ts";
 import { createLocalCubeClient } from "../../src/infrastructure/cube/client.ts";
 
-const metric = "sales_items.gross_revenue";
-const region = "sales_orders.region_id";
+const metric = "sales_gross.gross_revenue";
+const region = "sales_gross.region_id";
 const month = { month: "2026-10" };
 const query = {
   measures: [metric], dimensions: [region], timezone: config.timezone,
   filters: [
-    { member: "sales_orders.order_date", operator: "afterOrOnDate", values: ["2026-10-01"] },
-    { member: "sales_orders.order_date", operator: "beforeDate", values: ["2026-11-01"] },
+    { member: "sales_gross.order_date", operator: "afterOrOnDate", values: ["2026-10-01"] },
+    { member: "sales_gross.order_date", operator: "beforeDate", values: ["2026-11-01"] },
   ],
 };
 const catalog = buildCatalog(config, await createLocalCubeClient().meta());
@@ -34,10 +34,11 @@ for (const [allowed, denied, amount] of [["east", "south", 1585], ["south", "eas
 
   await assert.rejects(client.load({ measures: ["orders.net_revenue"], timezone: config.timezone }), { code: "FORBIDDEN" });
   await assert.rejects(client.load({ ...query, dimensions: ["customers.customer_name"] }), { code: "FORBIDDEN" });
+  await assert.rejects(client.load({ ...query, dimensions: ["sales_net.product_id"] }), { code: "FORBIDDEN" });
 
   const trend = await client.load({
-    ...query, dimensions: [], timeDimensions: [{ dimension: "sales_orders.order_date", granularity: "month" }],
-    order: { "sales_orders.order_date.month": "asc" },
+    ...query, dimensions: [], timeDimensions: [{ dimension: "sales_gross.order_date", granularity: "month" }],
+    order: { "sales_gross.order_date.month": "asc" },
   });
   assert.deepEqual(trend.map((row) => Number(row[metric])), [amount]);
 
@@ -84,7 +85,7 @@ async function cubeRequest(path, body, method = "POST") {
 const allowed = await cubeRequest("/load", { query: { measures: [metric], dimensions: [region], timezone: config.timezone } });
 assert.equal(allowed.status, 200);
 assert.deepEqual(allowed.payload.data.map((row) => row[region]), ["east"]);
-const deniedMeasure = await cubeRequest("/load", { query: { measures: ["sales_items.net_revenue"], timezone: config.timezone } });
+const deniedMeasure = await cubeRequest("/load", { query: { measures: ["sales_net.net_revenue"], timezone: config.timezone } });
 assert.equal(deniedMeasure.status, 403);
 const deniedFilter = await cubeRequest("/load", { query: { ...query, filters: [{ or: query.filters }] } });
 assert.equal(deniedFilter.status, 403);

@@ -7,6 +7,7 @@ export type QueryPatch = {
   groupBy?: string[];
   customer?: string | null;
   region?: string | null;
+  productId?: string | null;
   time?: TimeInput | null;
   granularity?: string | null;
   sort?: Sort | null;
@@ -17,6 +18,7 @@ export type QueryState = {
   groupBy: string[];
   customer?: string;
   region?: string;
+  productId?: string;
   time?: DateRange;
   granularity?: string;
   sort?: Sort;

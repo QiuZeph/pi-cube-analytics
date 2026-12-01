@@ -15,6 +15,7 @@ const queryInput = z.strictObject({
   time,
   groupBy: z.array(text).max(6).refine((values) => new Set(values).size === values.length).optional(),
   region: text.optional(),
+  productId: text.optional(),
   granularity: text.optional(),
   sort: z.strictObject({ field: text, direction: z.enum(["asc", "desc"]) }).nullable().optional(),
   limit: z.number().int().min(1).max(maxRows).optional(),

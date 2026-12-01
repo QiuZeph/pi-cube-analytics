@@ -3,21 +3,23 @@
   "metrics": [
     {
       "id": "gross_revenue",
-      "member": "sales_items.gross_revenue",
+      "view": "sales_gross",
+      "member": "sales_gross.gross_revenue",
       "aliases": ["销售总额", "销售额", "收入", "营收"],
       "unit": "CNY",
       "allowedGroupBy": ["product", "region", "order_date"],
-      "allowedFilters": ["region", "order_date"],
+      "allowedFilters": ["region", "product", "order_date"],
       "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     },
     {
       "id": "net_revenue",
-      "member": "sales_items.net_revenue",
+      "view": "sales_net",
+      "member": "sales_net.net_revenue",
       "aliases": ["净收入", "净销售额", "收入"],
       "unit": "CNY",
       "allowedGroupBy": ["product", "region", "order_date"],
-      "allowedFilters": ["region", "order_date"],
+      "allowedFilters": ["region", "product", "order_date"],
       "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     }
@@ -27,20 +29,20 @@
       "id": "order_date",
       "title": "下单时间",
       "aliases": ["日期", "下单时间", "下单日期"],
-      "groupMembers": ["sales_orders.order_date"],
-      "filterMember": "sales_orders.order_date",
-      "members": [{ "member": "sales_orders.order_date", "type": "time" }],
+      "groupMembers": ["order_date"],
+      "filterMember": "order_date",
+      "members": [{ "member": "order_date", "type": "time" }],
       "granularities": ["day", "week", "month", "quarter", "year"]
     },
     {
       "id": "product",
       "title": "商品",
       "aliases": ["商品", "产品", "商品名称", "产品名称"],
-      "groupMembers": ["sales_products.product_id", "sales_products.product_name"],
-      "filterMember": "sales_products.product_id",
+      "groupMembers": ["product_id", "product_name"],
+      "filterMember": "product_id",
       "members": [
-        { "member": "sales_products.product_id", "type": "string" },
-        { "member": "sales_products.product_name", "type": "string" }
+        { "member": "product_id", "type": "string" },
+        { "member": "product_name", "type": "string" }
       ],
       "granularities": []
     },
@@ -48,11 +50,11 @@
       "id": "region",
       "title": "区域",
       "aliases": ["区域", "地区", "销售区域", "大区"],
-      "groupMembers": ["sales_orders.region_id", "sales_regions.region_name"],
-      "filterMember": "sales_orders.region_id",
+      "groupMembers": ["region_id", "region_name"],
+      "filterMember": "region_id",
       "members": [
-        { "member": "sales_orders.region_id", "type": "string" },
-        { "member": "sales_regions.region_name", "type": "string" }
+        { "member": "region_id", "type": "string" },
+        { "member": "region_name", "type": "string" }
       ],
       "granularities": [],
       "values": [

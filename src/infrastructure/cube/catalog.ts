@@ -25,6 +25,7 @@ const dimensionSchema = Type.Object({
 });
 const metricSchema = Type.Object({
   id: nonBlank,
+  view: Type.Optional(nonBlank),
   member: nonBlank,
   aliases: requiredStrings,
   unit: nonBlank,
@@ -40,6 +41,15 @@ const catalogConfigSchema = Type.Object({
 });
 type Dimension = Static<typeof dimensionSchema>;
 type Metric = Static<typeof metricSchema>;
+
+type DimensionMapping = Pick<Dimension, "groupMembers" | "filterMember" | "members">;
+
+export function resolveDimension<T extends DimensionMapping>(dimension: T, view?: string): T {
+  if (!view) return dimension;
+  const qualify = (member: string) => view + "." + member;
+  return { ...dimension, groupMembers: dimension.groupMembers.map(qualify), filterMember: qualify(dimension.filterMember),
+    members: dimension.members.map(({ member, type }) => ({ member: qualify(member), type })) };
+}
 type CubeMetaMember = { name: string; type: string; title?: string; description?: string };
 type CubeMeta = {
   cubes: { measures: CubeMetaMember[]; dimensions: CubeMetaMember[] }[];
@@ -98,9 +108,6 @@ export function buildCatalog(config: unknown, metadata: unknown) {
     if (dimension.granularities.length && mapped.some((member) => declared.get(member) !== "time")) {
       throw new Error("Catalog 配置 granularities 只能用于时间维度：" + dimension.id);
     }
-    for (const { member, type } of dimension.members) {
-      requireMember(dimensions, member, type);
-    }
   }
 
   const metrics = config.metrics.map((metric) => {
@@ -111,6 +118,16 @@ export function buildCatalog(config: unknown, metadata: unknown) {
     if ([...metric.allowedGroupBy, ...metric.allowedFilters].some((id) => !dimensionIds.has(id)) ||
         metric.requiredFilters.some((id) => !metric.allowedFilters.includes(id))) {
       throw new Error("Catalog 指标引用了无效维度：" + metric.id);
+    }
+    if (metric.view && !metric.member.startsWith(metric.view + ".")) {
+      throw new Error("Catalog 指标成员不属于指定 View：" + metric.id);
+    }
+    const metricDimensions = new Set([...metric.allowedGroupBy, ...metric.allowedFilters]);
+    for (const dimension of config.dimensions) {
+      if (metric.view && !metricDimensions.has(dimension.id)) continue;
+      for (const { member, type } of resolveDimension(dimension, metric.view).members) {
+        requireMember(dimensions, member, type);
+      }
     }
     return { ...metric, title: member.title, definition: member.description };
   });

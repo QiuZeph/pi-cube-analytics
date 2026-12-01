@@ -1,7 +1,7 @@
 import type { AnalyticsData, AnalyticsTable, RequestOptions } from "../../application/analytics-data.ts";
 import type { AnalyticsCatalog } from "../../domain/analytics-catalog.ts";
 import { QueryError } from "../../domain/query-state.ts";
-import type { Catalog } from "./catalog.ts";
+import { resolveDimension, type Catalog } from "./catalog.ts";
 import type { CubeQuery } from "./client.ts";
 import { buildQueryPlan } from "./query-plan.ts";
 
@@ -30,7 +30,6 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
   const customer = snapshot.dimensions.find(({ id }) => id === "customer");
   const customerId = customer?.filterMember;
   const customerName = customer?.groupMembers.find((member) => member !== customerId);
-  const regionId = snapshot.dimensions.find(({ id }) => id === "region")?.filterMember;
 
   return {
     catalog,
@@ -52,6 +51,9 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
     },
     async execute(state, options): Promise<AnalyticsTable> {
       const { allowedRegions } = options;
+      const metric = snapshot.metrics.find(({ id }) => id === state.metric)!;
+      const dimensions = snapshot.dimensions.map((dimension) => resolveDimension(dimension, metric.view));
+      const regionId = dimensions.find(({ id }) => id === "region")?.filterMember;
       if (allowedRegions && (!allowedRegions.length || !regionId || (state.region && !allowedRegions.includes(state.region)))) {
         throw new QueryError("FORBIDDEN", "当前身份无权查询该区域");
       }
@@ -59,12 +61,11 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
       if (allowedRegions && regionId && !state.region) {
         (query.filters ??= []).push({ member: regionId, operator: "equals", values: [...allowedRegions] });
       }
-      const metric = snapshot.metrics.find(({ id }) => id === state.metric)!;
       const rows = await load(query, options);
       options.signal.throwIfAborted();
       const projection = [
         ...(query.dimensions ?? []).map((source) => {
-          const dimension = snapshot.dimensions.find(({ groupMembers }) => groupMembers.includes(source))!;
+          const dimension = dimensions.find(({ groupMembers }) => groupMembers.includes(source))!;
           if (source === customerId) return { source, key: "customer.id", title: "客户 ID" };
           if (source === customerName) return { source, key: "customer.name", title: dimension.title };
           const position = dimension.groupMembers.indexOf(source);

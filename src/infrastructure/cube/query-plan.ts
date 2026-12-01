@@ -1,10 +1,10 @@
 import type { QueryState } from "../../domain/query-state.ts";
-import type { Catalog } from "./catalog.ts";
+import { resolveDimension, type Catalog } from "./catalog.ts";
 import type { CubeQuery } from "./client.ts";
 
 export function buildQueryPlan(state: QueryState, catalog: Catalog): CubeQuery {
   const metric = catalog.metrics.find(({ id }) => id === state.metric)!;
-  const dimensions = new Map(catalog.dimensions.map((dimension) => [dimension.id, dimension]));
+  const dimensions = new Map(catalog.dimensions.map((dimension) => [dimension.id, resolveDimension(dimension, metric.view)]));
   const grouped = state.groupBy.filter((id) => id !== "order_date").flatMap((id) => dimensions.get(id)!.groupMembers);
   const filters: NonNullable<CubeQuery["filters"]> = [];
   if (state.customer) {
@@ -12,6 +12,9 @@ export function buildQueryPlan(state: QueryState, catalog: Catalog): CubeQuery {
   }
   if (state.region) {
     filters.push({ member: dimensions.get("region")!.filterMember, operator: "equals", values: [state.region] });
+  }
+  if (state.productId) {
+    filters.push({ member: dimensions.get("product")!.filterMember, operator: "equals", values: [state.productId] });
   }
   const time = dimensions.get("order_date");
   if (state.time) {

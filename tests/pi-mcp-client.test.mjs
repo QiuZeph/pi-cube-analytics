@@ -28,7 +28,7 @@ test("Pi's MCP client carries the authorized scope, exact amount and Cube reques
   const calls = [];
   const client = createClient(t, async (query, options) => {
     calls.push({ query, options });
-    return [{ "sales_orders.region_id": "east", "sales_regions.region_name": "华东", "sales_items.gross_revenue": "12.34" }];
+    return [{ "sales_gross.region_id": "east", "sales_gross.region_name": "华东", "sales_gross.gross_revenue": "12.34" }];
   });
   const signal = new AbortController().signal;
   const options = { requestId: randomUUID(), signal };
@@ -48,7 +48,7 @@ test("Pi's MCP client carries the authorized scope, exact amount and Cube reques
 
 test("Pi can submit an explicit region already resolved from the user's turn", async (t) => {
   const client = createClient(t, async (query) => {
-    assert.deepEqual(query.filters.find(({ member }) => member === "sales_orders.region_id").values, ["north"]);
+    assert.deepEqual(query.filters.find(({ member }) => member === "sales_gross.region_id").values, ["north"]);
     return [];
   }, null);
   const options = { requestId: randomUUID(), signal: new AbortController().signal };
