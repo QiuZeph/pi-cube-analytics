@@ -59,6 +59,19 @@ test("待澄清时拦截查数，用户确认后恢复原分组并保留金额�
   assert.equal(result.rows[0].net_revenue, "9007199254740993.01");
 });
 
+test("明确回复确认用净收入时恢复原题，模型填写的口径不得替代选择", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("按客户列出 2026 年 10 月的收入");
+  const draft = { mode: "new", groupBy: ["customer"], time: { month: "2026-10" } };
+  assert.equal((await app.ask(draft, "metric")).kind, "clarification");
+  app.beginTurn("确认用净收入。");
+  assert.equal((await app.query({ mode: "new", metric: "gross_revenue" })).kind, "result");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].metric, "net_revenue");
+  assert.deepEqual(requests[0].groupBy, ["customer"]);
+  assert.deepEqual(requests[0].time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+});
+
 test("搜索发现歧义后不可猜指标，显式新问题会清掉待澄清草稿", async () => {
   const { app, requests } = await setup();
   app.beginTurn("按客户看营收");

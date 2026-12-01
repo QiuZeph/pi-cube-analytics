@@ -1,0 +1,10 @@
+{
+  "caseId": "clarify-income",
+  "runId": "61ece692-451e-4d1c-95a0-31b5e4e16c4c",
+  "digest": "1fc875edd366ce464aa8e438695051b08af5bb35e9f80bf510e881ff16fee7df",
+  "reason": "两组都在第二轮重复澄清，用户已明确回复确认用净收入，原条件应继续用于查询。",
+  "traceIds": [
+    "52412217-f2a8-4866-91af-64ca1d2a7625",
+    "e93582f6-bab0-42dc-a133-adbef7ad7128"
+  ]
+}

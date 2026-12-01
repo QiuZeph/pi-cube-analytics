@@ -96,8 +96,14 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
   });
   pi.on("message_end", ({ message }) => {
     if (!current || message.role !== "assistant") return;
-    const { provider, model, responseModel, responseId, stopReason, durationMs } = message;
-    current.modelTurns.push({ turnIndex: current.turnIndex, provider, model, responseModel, responseId, stopReason, durationMs });
+    const { provider, model, responseModel, responseId, stopReason, durationMs, usage } = message;
+    current.modelTurns.push({
+      turnIndex: current.turnIndex, provider, model, responseModel, responseId, stopReason, durationMs,
+      ...(usage && { usage: {
+        input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite,
+        totalTokens: usage.totalTokens, costUsd: usage.cost?.total,
+      } }),
+    });
   });
   pi.on("tool_execution_start", ({ toolCallId, toolName, args }) => {
     if (toolNames.has(toolName)) current?.scopeByCallId.set(toolCallId, scopeOf(args));

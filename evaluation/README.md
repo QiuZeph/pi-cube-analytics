@@ -1,0 +1,29 @@
+# 销售评测与错误回流
+
+[独立题库](./sales-cases.json)的每个案例指定测试身份范围、提问顺序以及预期结果、澄清或拒绝。查数由只读 PostgreSQL 查询生成标准结果，比较指标、行和金额，另外验证统计区间、分组和排序。与[提示词示例](../config/sales-exemplars.json)重复的问句会在加载时被拦截。加入新题时还应由人工检查同义改写，避免把训练题带进独立评测。
+
+先启动本地 Cube 和 PostgreSQL 样本环境，并生成销售 Catalog。
+
+```powershell
+npm run eval:sales
+npm run eval:sales -- --live
+npm run eval:sales -- --suite regression --live --strict
+```
+
+第一条仅生成标准 SQL 和参考结果。独立评测和回归题的参考结果也会在 `npm run verify:all` 中生成。第二条用同一 DeepSeek 模型、Catalog、数据和业务时钟分别跑 Few-shot 开关两组，每个案例使用新会话。第三条运行历史回归题与已复核的失败案例，有任何失败时返回非零退出码。`--strict` 也适用于独立评测，常规 A/B 运行会保存失败供分析。若在不该出数的回合返回数据，或发现返回了未授权区域，评测直接标记为失败。
+
+报告存入 `.pi-local/evaluation/`。报告分别统计执行结果匹配、完整条件检查、澄清和拒绝，记录 P50/P95 延迟、输入输出及缓存 Token，以及 Pi 模型目录按用量估算的美元费用。两组的缓存命中可能不同，费用估算可用于观察用量变化。
+
+## 将已复核的失败加入回归
+
+1. 从真实评测报告找到失败回合，用 `traceId` 查看 Pi 追踪，核对原题、实际条件和标准 SQL。
+2. 确定问题原因后，运行下面的命令。它从当前版本题库匹配报告和案例，记录报告号、失败追踪和复核原因。
+
+   ```powershell
+   npm run eval:review -- .pi-local/evaluation/benchmark-实际运行号.json 题目编号 '复核后的原因'
+   ```
+
+3. 提交 `evaluation/reviewed/` 里的记录。整段多轮对话进入回归集，独立 A/B 评测会自动排除该案例。
+4. 修复后运行严格回归。若决定把修复方法补成 Few-shot 示例，先核对业务规则并用独立 SQL 验证示例。
+
+`clarify-income` 是一次实际回流。两组都在收到「确认用净收入」后重复要求用户选择。修复后回归校验该回复能沿用原日期和分组执行净收入查询。

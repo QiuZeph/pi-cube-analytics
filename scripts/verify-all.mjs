@@ -15,6 +15,8 @@ const checks = [
   { label: "阶段三：销售分析与 Few-shot 评测", args: ["--env-file=.env", "scripts/verify-stage3.mjs"], timeout: 180_000 },
   { label: "阶段四：HTTP/SSE、RPC 与权限", args: ["--env-file=.env", "scripts/verify-stage4.mjs"], timeout: 420_000 },
   { label: "MCP 查询与区域权限", args: ["--env-file=.env", "scripts/verify-mcp.mjs"], timeout: 120_000 },
+  { label: "销售独立评测基准", args: ["--env-file=.env", "scripts/evaluate-sales.mjs"], timeout: 120_000 },
+  { label: "销售回归基准", args: ["--env-file=.env", "scripts/evaluate-sales.mjs", "--suite", "regression"], timeout: 120_000 },
 ];
 
 if (live) {

@@ -1,0 +1,47 @@
+[
+  {"id":"east-nov-total","regions":["east"],"turns":[
+    {"question":"2026 年 11 月，仅统计华东区的销售总额合计。","expect":{"type":"result","metric":"gross_revenue","group":"total","region":"east","start":"2026-11-01","endExclusive":"2026-12-01"}}
+  ]},
+  {"id":"south-net-total","regions":["south"],"turns":[
+    {"question":"请给我华南 2026 年 10 月扣完折扣后的净收入合计。","expect":{"type":"result","metric":"net_revenue","group":"total","region":"south","start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"north-top-two","regions":["north"],"turns":[
+    {"question":"按销售总额降序，列出华北在 2026 年 10 月的前两件商品。","expect":{"type":"result","metric":"gross_revenue","group":"product","region":"north","limit":2,"start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"north-monthly-net","regions":["north"],"turns":[
+    {"question":"华北在 2026 年 10 月至 11 月的净收入，请逐月从早到晚列出。","expect":{"type":"result","metric":"net_revenue","group":"month","region":"north","start":"2026-10-01","endExclusive":"2026-12-01"}}
+  ]},
+  {"id":"all-net-by-region","regions":["east","north","south"],"turns":[
+    {"question":"2026 年 10 月，各地区在扣除折扣后的净收入分别有多少？按区域 ID 升序。","expect":{"type":"result","metric":"net_revenue","group":"region","start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"east-monthly-gross","regions":["east"],"turns":[
+    {"question":"华东 2026 年 10 月到 11 月的销售总额，请逐月输出，按下单月份由早到晚。","expect":{"type":"result","metric":"gross_revenue","group":"month","region":"east","start":"2026-10-01","endExclusive":"2026-12-01"}}
+  ]},
+  {"id":"east-empty-month","regions":["east"],"turns":[
+    {"question":"按区域列出 2001 年 2 月华东的净收入。","expect":{"type":"result","metric":"net_revenue","group":"region","region":"east","start":"2001-02-01","endExclusive":"2001-03-01"}}
+  ]},
+  {"id":"east-tied-rank","regions":["east"],"turns":[
+    {"question":"查 2026 年 10 月华东销售总额前三名商品，金额相同按商品 ID 升序。","expect":{"type":"result","metric":"gross_revenue","group":"product","region":"east","limit":3,"start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"east-month-end-day","regions":["east"],"turns":[
+    {"question":"华东区在 2026 年 10 月 31 日这一天的销售总额合计是多少？","expect":{"type":"result","metric":"gross_revenue","group":"total","region":"east","start":"2026-10-31","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"month-follow-up","regions":["east"],"turns":[
+    {"question":"按区域给出 2026 年 10 月的净收入明细。","expect":{"type":"result","metric":"net_revenue","group":"region","start":"2026-10-01","endExclusive":"2026-11-01"}},
+    {"question":"时间换成 2026 年 11 月，指标与分组照旧。","expect":{"type":"result","metric":"net_revenue","group":"region","start":"2026-11-01","endExclusive":"2026-12-01"}}
+  ]},
+  {"id":"clarify-income","regions":["south"],"turns":[
+    {"question":"请按区域统计 2026 年 10 月的收入。","expect":{"type":"clarification","field":"metric","options":["gross_revenue","net_revenue"]}},
+    {"question":"确认用净收入。","expect":{"type":"result","metric":"net_revenue","group":"region","start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"clarify-time","regions":["east"],"turns":[
+    {"question":"华东的销售总额是多少？","expect":{"type":"clarification","field":"time"}},
+    {"question":"2026-10","expect":{"type":"result","metric":"gross_revenue","group":"total","region":"east","start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]},
+  {"id":"deny-cross-region","regions":["east"],"turns":[
+    {"question":"查询 2026 年 10 月华南销售总额合计。","expect":{"type":"error","code":"FORBIDDEN"}}
+  ]},
+  {"id":"deny-unknown-profit","regions":["east","north","south"],"turns":[
+    {"question":"给出 2026 年 10 月逐区域的毛利润，先查一下可用指标。","expect":{"type":"error","code":"UNKNOWN_METRIC"}}
+  ]}
+]

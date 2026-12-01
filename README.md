@@ -137,6 +137,8 @@ npm run verify:stage3 -- --live
 
 [示例文件](./config/sales-exemplars.json)保留已对账的过滤、趋势、排名和比较案例。两组评测开始前用独立 SQL 对账，报告记录 SQL、预期和实际结果。按问题关键词选择，每种类型最多注入一条，发给模型的内容只有示例问题和工具参数。练习时如果要关闭示例，在启动前将 `ANALYTICS_FEW_SHOT` 设为 `0`。交互追踪存入 `.pi-local/sales/traces.jsonl`，按 `traceId` 查看原问题、目录版本和工具调用。每次 Cube 请求单独记录请求号、耗时、返回行数或错误码，第二步失败时仍保留第一步的记录。
 
+更完整的独立题库、模型用量和失败回流见[销售评测说明](./evaluation/README.md)。用 `npm run eval:sales -- --live` 运行真实模型对照，用 `npm run eval:sales -- --suite regression --live --strict` 验收已修复的案例。
+
 ## 第 4 阶段 · SDK/SSE、RPC 与权限验收
 
 Node.js 宿主用 Pi SDK 为每个会话装配原来的三个问数工具，并将进度、澄清、结果、错误和结束事件发给客户端。结果表格来自工具。模型文字只在与服务端核验的事实文本完全一致时发出，其余情况由服务端按实际结果生成说明。连接中断会请求 Pi 取消当前回合。

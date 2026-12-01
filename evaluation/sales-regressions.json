@@ -1,0 +1,6 @@
+[
+  {"id":"clear-scope-keeps-grant","regions":["east"],"turns":[
+    {"question":"按地区汇总 2026 年 10 月华东的销售总额。","expect":{"type":"result","metric":"gross_revenue","group":"region","region":"east","start":"2026-10-01","endExclusive":"2026-11-01"}},
+    {"question":"去掉区域筛选","expect":{"type":"result","metric":"gross_revenue","group":"region","start":"2026-10-01","endExclusive":"2026-11-01"}}
+  ]}
+]

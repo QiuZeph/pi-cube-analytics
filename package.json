@@ -25,6 +25,8 @@
     "verify:mcp": "node --env-file=.env scripts/verify-mcp.mjs",
     "verify:pilot": "node --env-file=.env.pilot scripts/verify-pilot.mjs",
     "verify:dashboard": "node --env-file=.env.pilot scripts/verify-dashboard.mjs",
+    "eval:sales": "node --env-file=.env scripts/evaluate-sales.mjs",
+    "eval:review": "node scripts/review-sales-failure.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "test": "node --test",
     "typecheck": "tsc --project tsconfig.json"

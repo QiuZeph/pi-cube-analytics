@@ -86,7 +86,7 @@ function clarify(field: AskField, options: Candidate[] = []): Clarification {
 }
 
 function selectedOption(text: string, options: Candidate[]) {
-  const answer = normalize(text).replace(/^(?:我选|选择|选)\s*/u, "");
+  const answer = normalize(text).replace(/^(?:我选择|我选|选择|选|确认\s*(?:使用|用))\s*/u, "");
   const matched = options.filter(({ id, label, aliases }) => [id, label, ...(aliases ?? [])].map(normalize).includes(answer));
   if (matched.length === 1) return matched[0];
   return matched.length === 0 && /^[1-9]\d*$/.test(answer) ? options[Number(answer) - 1] : undefined;
