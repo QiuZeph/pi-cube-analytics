@@ -277,8 +277,13 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       throw new QueryError("INVALID_INPUT", "销售查询的时间范围最多 " + maxSalesDays + " 天。", "time");
     }
     const question = normalize(turn.originalQuestion ?? turn.text);
+    const removalTarget = /^(?:请|帮我)?\s*(?:去掉|取消|清除)\s*(.+?)\s*(?:的)?(?:筛选|限制|条件)$/u.exec(question)?.[1];
+    const namedRemoval = removalTarget && regions.find((value) => regionNames(value).includes(normalize(removalTarget)));
     const clearRegion = !fromPlan && !turn.confirmedRegion
-      && /^(?:请|帮我)?(?:(?:改查|改成|改为|扩大到|查看|查询|只看|查|看)?(?:全国|全部(?:地区|区域)|所有(?:地区|区域))|(?:去掉|取消|清除)(?:区域|地区)(?:筛选|限制|条件)?)$/u.test(question);
+      && (Boolean(namedRemoval) || /^(?:请|帮我)?(?:(?:改查|改成|改为|扩大到|查看|查询|只看|查|看)?(?:全国|全部(?:地区|区域)|所有(?:地区|区域))|(?:去掉|取消|清除)(?:区域|地区)(?:筛选|限制|条件)?)$/u.test(question));
+    if (clearRegion && namedRemoval && namedRemoval.id !== base?.region) {
+      throw new QueryError("INVALID_INPUT", "当前查询没有使用该区域筛选。", "region");
+    }
     let region = clearRegion ? undefined : base?.region;
     if (!clearRegion) {
       const mentioned = fromPlan || turn.confirmedRegion ? [] : regions.filter((value) => mentionsRegion(question, value));
@@ -455,7 +460,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       }
       const question = normalize(active.originalQuestion ?? active.text);
       const firstStepText = question.split(/再(?:查|列|找|看|统计|给)|然后|接着|随后/u)[0];
-      if (active.confirmedRegion || regions.some((value) => mentionsRegion(question, value))
+      const referencesSubset = /[这那]\s*(?:些|几\s*个?|[一二两三四五六七八九十\d]+\s*个)\s*(?:地区|区域|大区)/u.test(firstStepText);
+      if (active.confirmedRegion || referencesSubset || regions.some((value) => mentionsRegion(question, value))
         || /只在|仅在|(?:只|仅)(?:看|比较)|限定|限于|排除|剔除|不含|不包括|除外|上面|刚才/u.test(firstStepText)) {
         throw new QueryError("PLAN_SCOPE_UNSUPPORTED", "该两步查询只支持在所有区域中比较。请改查所有区域，或分别查询指定区域。");
       }

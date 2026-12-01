@@ -67,6 +67,24 @@ test("模型传空区域时保留用户明确指定的区域，只有用户要�
   assert.deepEqual(requests.map(({ state }) => state.region), ["east", undefined]);
 });
 
+test("按名称去掉当前区域筛选时保留其余查询条件", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("上个月华东销售额最高的五种商品");
+  await app.query({ mode: "new", metric: "gross_revenue", time: { month: "last" },
+    groupBy: ["product"], sort: { field: "gross_revenue", direction: "desc" }, limit: 5 });
+  assert.equal(requests[0].state.region, "east");
+
+  app.beginTurn("去掉华南筛选");
+  assert.equal((await app.query({ mode: "followup", region: null })).code, "INVALID_INPUT");
+  assert.equal(requests.length, 1);
+
+  app.beginTurn("去掉华东筛选");
+  assert.equal((await app.query({ mode: "followup", region: null })).kind, "result");
+  assert.equal(requests.length, 2);
+  const { region, ...expected } = requests[0].state;
+  assert.deepEqual(requests[1].state, expected);
+});
+
 test("模型传空区域时也要澄清多个候选，并使用用户确认的区域", async () => {
   const { app, requests } = setup();
   app.beginTurn("查上个月华东或华南的销售额");
@@ -160,6 +178,14 @@ test("当前两步模板遇到限定区域的请求时不查询全量区域", as
     assert.equal((await app.runPlan(plan)).code, "PLAN_SCOPE_UNSUPPORTED");
   }
   assert.equal(requests.length, 0);
+});
+
+test("两步计划遇到指代的区域子集时不发出查询", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("从这两个地区中找上个月销售额最低的地区，再查该地区的商品排名");
+  const result = await app.runPlan({ kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 });
+  assert.equal(requests.length, 0);
+  assert.equal(result.code, "PLAN_SCOPE_UNSUPPORTED");
 });
 
 test("重复无效的两步计划在第二次提交时就结束本轮", async () => {
