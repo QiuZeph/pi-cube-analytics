@@ -13,6 +13,7 @@
     "ask:rpc": "node scripts/ask-rpc.ts",
     "serve": "node --env-file=.env scripts/serve.ts",
     "serve:mcp": "node --env-file=.env scripts/serve-mcp.ts",
+    "pilot:env": "node --env-file-if-exists=.env scripts/init-pilot-env.mjs",
     "catalog:build": "node --env-file=.env scripts/build-catalog.ts",
     "catalog:sales": "node --env-file=.env scripts/build-catalog.ts --sales",
     "sales:setup": "node --env-file=.env scripts/setup-sales.ts",
@@ -21,6 +22,7 @@
     "verify:stage3": "node --env-file=.env scripts/verify-stage3.mjs",
     "verify:stage4": "node --env-file=.env scripts/verify-stage4.mjs",
     "verify:mcp": "node --env-file=.env scripts/verify-mcp.mjs",
+    "verify:pilot": "node --env-file=.env.pilot scripts/verify-pilot.mjs",
     "verify:all": "node scripts/verify-all.mjs",
     "test": "node --test",
     "typecheck": "tsc --project tsconfig.json"

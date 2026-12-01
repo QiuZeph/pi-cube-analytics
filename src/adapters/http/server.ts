@@ -20,6 +20,7 @@ type Options = {
   auth: HttpAuth;
   createSession: (identity: AnalyticsIdentity, sessionId: string) => Promise<HostSession>;
   origin?: string;
+  readiness?: () => Promise<boolean>;
   maxSessions?: number;
   maxSessionsPerSubject?: number;
   sessionIdleTimeoutMs?: number;
@@ -115,7 +116,7 @@ async function streamTurn(response: ServerResponse, session: HostSession, questi
 }
 
 export function createAnalyticsServer({
-  auth, createSession, origin, maxSessions = 64, maxSessionsPerSubject = 8,
+  auth, createSession, origin, readiness, maxSessions = 64, maxSessionsPerSubject = 8,
   sessionIdleTimeoutMs = 30 * 60_000, sessionSweepIntervalMs = 10_000, now = Date.now,
 }: Options) {
   for (const [name, value] of Object.entries({ maxSessions, maxSessionsPerSubject, sessionIdleTimeoutMs, sessionSweepIntervalMs })) {
@@ -178,7 +179,8 @@ export function createAnalyticsServer({
       await sweepSessions();
       if (await auth.handle?.(request, response, url)) return;
       if (url.pathname === "/health" && request.method === "GET") {
-        json(response, 200, { status: "ready" });
+        const ready = !readiness || await readiness();
+        json(response, ready ? 200 : 503, { status: ready ? "ready" : "unavailable" });
         return;
       }
       const principal = await auth.authenticate(request);

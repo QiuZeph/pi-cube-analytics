@@ -1,0 +1,28 @@
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+}
+
+https://{$PILOT_DOMAIN:localhost}:{$PILOT_PORT:8443} {
+	tls internal
+	log {
+		output stdout
+		format json
+	}
+
+	handle /mcp {
+		reverse_proxy mcp:3210
+	}
+	handle /mcp/health {
+		rewrite * /health
+		reverse_proxy mcp:3210
+	}
+	@agent path /health /api/sessions /api/sessions/* /auth/*
+	handle @agent {
+		reverse_proxy agent:3200
+	}
+	handle {
+		respond 404
+	}
+}

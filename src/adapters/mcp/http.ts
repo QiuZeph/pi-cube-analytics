@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Analytics } from "../../application/analytics.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
+import { parseHttpsOrigin } from "../http/public-origin.ts";
 import type { HttpAuth } from "../http/server.ts";
 import { createSalesMcp } from "./tools.ts";
 
@@ -9,6 +10,8 @@ const maxBodyBytes = 16 * 1024;
 type Options = {
   auth: Pick<HttpAuth, "authenticate" | "dispose">;
   createApp: (identity: AnalyticsIdentity) => Analytics;
+  publicOrigin?: string;
+  readiness?: () => Promise<boolean>;
 };
 
 class RequestError extends Error {
@@ -45,7 +48,8 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export function createMcpHttpServer({ auth, createApp }: Options) {
+export function createMcpHttpServer({ auth, createApp, publicOrigin, readiness }: Options) {
+  const publicSite = publicOrigin ? parseHttpsOrigin(publicOrigin, "ANALYTICS_MCP_ORIGIN") : undefined;
   const server = createServer({ requestTimeout: 15_000 }, (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     void handle(request, response).catch((error: unknown) => {
@@ -60,9 +64,17 @@ export function createMcpHttpServer({ auth, createApp }: Options) {
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const allowedHosts = ["127.0.0.1", "localhost"].map((host) => host + ":" + request.socket.localPort);
-    const host = request.headers.host ?? "";
-    if (!allowedHosts.includes(host) || (request.headers.origin && request.headers.origin !== "http://" + host)) {
+    const host = request.headers.host?.toLowerCase() ?? "";
+    const origin = publicSite?.host === host ? publicSite.origin
+      : allowedHosts.includes(host) ? "http://" + host : undefined;
+    if (!origin || (request.headers.origin && request.headers.origin !== origin)) {
       return fail(response, 403, "MCP 请求来源不受信任。");
+    }
+    if (request.url === "/health" && request.method === "GET") {
+      const ready = !readiness || await readiness();
+      response.writeHead(ready ? 200 : 503, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ status: ready ? "ready" : "unavailable" }));
+      return;
     }
     if (request.url !== "/mcp") return fail(response, 404, "MCP 路径不存在。");
     const identity = await auth.authenticate(request);

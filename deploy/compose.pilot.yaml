@@ -1,0 +1,110 @@
+name: pi-cube-pilot
+
+x-pilot-app: &pilot-app
+  image: ${PILOT_IMAGE:-pi-cube-analytics:pilot}
+  pull_policy: never
+  init: true
+  security_opt:
+    - no-new-privileges:true
+
+x-cube-connection: &cube-connection
+  CUBE_URL: http://cube:4000
+  CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET in the pilot environment}
+
+services:
+  postgres:
+    networks: [database]
+    volumes: !override
+      - pg-data:/var/lib/postgresql/data
+      - ../db/init/001-schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - ../db/init/002-seed.sql:/docker-entrypoint-initdb.d/002-seed.sql:ro
+      - ../db/fixtures/003-sales.sql:/docker-entrypoint-initdb.d/003-sales.sql:ro
+
+  cube:
+    networks: [database, cube-api]
+    ports: !reset []
+
+  catalog-init:
+    <<: *pilot-app
+    command: ["node", "scripts/build-catalog.ts", "--sales"]
+    environment: *cube-connection
+    volumes:
+      - catalog-data:/app/catalog
+    networks: [cube-api]
+    depends_on:
+      cube:
+        condition: service_healthy
+
+  agent:
+    <<: *pilot-app
+    environment:
+      <<: *cube-connection
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?Set DEEPSEEK_API_KEY in the pilot environment}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      ANALYTICS_HTTP_HOST: 0.0.0.0
+      ANALYTICS_HTTP_PORT: "3200"
+      ANALYTICS_HTTP_AUTH: local
+      ANALYTICS_HTTP_ORIGIN: https://${PILOT_DOMAIN:-localhost}:${PILOT_PORT:-8443}
+      ANALYTICS_HTTP_LOCAL_USERS: ${ANALYTICS_HTTP_LOCAL_USERS:?Set ANALYTICS_HTTP_LOCAL_USERS}
+    volumes:
+      - catalog-data:/app/catalog:ro
+      - agent-state:/app/.pi-local
+    networks: [edge, cube-api]
+    depends_on:
+      catalog-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3200/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  mcp:
+    <<: *pilot-app
+    command: ["node", "scripts/serve-mcp.ts"]
+    environment:
+      <<: *cube-connection
+      ANALYTICS_MCP_HOST: 0.0.0.0
+      ANALYTICS_MCP_PORT: "3210"
+      ANALYTICS_MCP_ORIGIN: https://${PILOT_DOMAIN:-localhost}:${PILOT_PORT:-8443}
+      ANALYTICS_MCP_LOCAL_USERS: ${ANALYTICS_MCP_LOCAL_USERS:?Set ANALYTICS_MCP_LOCAL_USERS}
+    volumes:
+      - catalog-data:/app/catalog:ro
+    networks: [edge, cube-api]
+    depends_on:
+      catalog-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3210/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  gateway:
+    image: caddy:2.10.2-alpine
+    environment:
+      PILOT_DOMAIN: ${PILOT_DOMAIN:-localhost}
+      PILOT_PORT: ${PILOT_PORT:-8443}
+    ports:
+      - "${PILOT_BIND_ADDRESS:-127.0.0.1}:${PILOT_PORT:-8443}:${PILOT_PORT:-8443}"
+    volumes:
+      - ./Caddyfile.pilot:/etc/caddy/Caddyfile:ro
+      - gateway-data:/data
+    networks: [edge]
+    depends_on:
+      agent:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+
+networks:
+  database:
+    internal: true
+  cube-api:
+    internal: true
+  edge:
+
+volumes:
+  catalog-data:
+  agent-state:
+  gateway-data:

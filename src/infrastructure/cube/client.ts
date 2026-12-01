@@ -26,16 +26,35 @@ function salesClaims(identity: AnalyticsIdentity) {
   return { scope: "sales", sub: identity.subject, regions, members };
 }
 
-export function createLocalCubeClient(identity?: AnalyticsIdentity) {
+function cubeOrigin() {
+  const configured = process.env.CUBE_URL;
+  if (configured) {
+    let url: URL;
+    try {
+      url = new URL(configured);
+    } catch {
+      throw new Error("CUBE_URL 必须为 Cube 服务的 HTTP 或 HTTPS 地址。");
+    }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+      || url.pathname !== "/" || url.search || url.hash) {
+      throw new Error("CUBE_URL 只能包含协议、主机和端口。");
+    }
+    return url.origin;
+  }
   const port = Number(process.env.CUBE_PORT ?? 4000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("CUBE_PORT 必须是有效端口");
   }
+  return "http://127.0.0.1:" + port;
+}
+
+export function createLocalCubeClient(identity?: AnalyticsIdentity) {
+  const origin = cubeOrigin();
   const secret = process.env.CUBEJS_API_SECRET;
   if (!secret) {
     throw new Error("请在 .env 中设置 CUBEJS_API_SECRET");
   }
-  const baseUrl = "http://127.0.0.1:" + port + "/cubejs-api/v1";
+  const baseUrl = origin + "/cubejs-api/v1";
   const claims = identity && salesClaims(identity);
 
   async function cancelOnServer(requestId: string, authorization: string): Promise<ServerCancellation> {
@@ -113,6 +132,15 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
   }
 
   return {
+    async ready() {
+      try {
+        const response = await fetch(origin + "/readyz", { signal: AbortSignal.timeout(1500), redirect: "error" });
+        await response.body?.cancel();
+        return response.ok;
+      } catch {
+        return false;
+      }
+    },
     meta: () => request("/meta"),
     async load(query: CubeQuery, options?: { requestId?: string; signal?: AbortSignal }) {
       const response = await request("/load", query, options) as { data?: Record<string, unknown>[] };

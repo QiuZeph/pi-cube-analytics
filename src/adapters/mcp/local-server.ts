@@ -6,12 +6,13 @@ import { createLocalCubeClient } from "../../infrastructure/cube/client.ts";
 import { createLocalAuth } from "../http/identity-config.ts";
 import { createMcpHttpServer } from "./http.ts";
 
-export async function createLocalMcpServer(users: string) {
+export async function createLocalMcpServer(users: string, publicOrigin?: string) {
   const auth = createLocalAuth(users, "ANALYTICS_MCP_LOCAL_USERS");
   const { config, snapshotPath } = catalogProfile("sales");
-  const snapshot = await readVerifiedCatalog(snapshotPath, config, await createLocalCubeClient().meta());
+  const cube = createLocalCubeClient();
+  const snapshot = await readVerifiedCatalog(snapshotPath, config, await cube.meta());
   return createMcpHttpServer({
-    auth,
+    auth, publicOrigin, readiness: cube.ready,
     createApp(identity) {
       const data = createCubeAnalytics(snapshot, createLocalCubeClient(identity).load);
       return createAnalytics({ catalog: data.catalog, data, identity, accessTags: identity.accessTags, now: () => new Date() });

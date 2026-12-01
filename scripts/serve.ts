@@ -1,7 +1,11 @@
 import { createLocalAuth, readDirectory } from "../src/adapters/http/identity-config.ts";
+import { parseHttpsOrigin } from "../src/adapters/http/public-origin.ts";
 import { createOidcAuth } from "../src/adapters/http/oidc.ts";
 import { createAnalyticsServer } from "../src/adapters/http/server.ts";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
+import { catalogProfile } from "../src/infrastructure/cube/catalog-profile.ts";
+import { readVerifiedCatalog } from "../src/infrastructure/cube/catalog.ts";
+import { createLocalCubeClient } from "../src/infrastructure/cube/client.ts";
 
 function required(name: string) {
   const value = process.env[name]?.trim();
@@ -9,7 +13,7 @@ function required(name: string) {
   return value;
 }
 
-const host = "127.0.0.1";
+const host = process.env.ANALYTICS_HTTP_HOST || "127.0.0.1";
 const port = Number(process.env.ANALYTICS_HTTP_PORT || 3200);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("HTTP 端口无效。");
 const mode = process.env.ANALYTICS_HTTP_AUTH || "local";
@@ -34,9 +38,18 @@ if (redirectUri) {
 }
 required("DEEPSEEK_API_KEY");
 
-const origin = redirectUri ? new URL(redirectUri).origin : "http://" + host + ":" + port;
+const configuredOrigin = process.env.ANALYTICS_HTTP_ORIGIN
+  ? parseHttpsOrigin(process.env.ANALYTICS_HTTP_ORIGIN, "ANALYTICS_HTTP_ORIGIN").origin : undefined;
+const callbackOrigin = redirectUri ? new URL(redirectUri).origin : undefined;
+if (configuredOrigin && callbackOrigin && configuredOrigin !== callbackOrigin) {
+  throw new Error("HTTP 来源必须与 OIDC 回调来源一致。");
+}
+const origin = configuredOrigin ?? callbackOrigin ?? ("http://" + host + ":" + port);
+const cube = createLocalCubeClient();
+const { snapshotPath, config } = catalogProfile("sales");
+await readVerifiedCatalog(snapshotPath, config, await cube.meta());
 const server = createAnalyticsServer({
-  auth, origin,
+  auth, origin, readiness: cube.ready,
   createSession: (identity, sessionId) => createAnalyticsSession(identity, { model, sessionId }),
 });
 server.listen(port, host, () => console.log("问数服务监听 http://" + host + ":" + port));

@@ -1,0 +1,6 @@
+.git
+.pi-local
+.env*
+node_modules
+catalog
+tests
