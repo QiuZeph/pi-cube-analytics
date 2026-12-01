@@ -210,7 +210,7 @@ ANALYTICS_MCP_LOCAL_USERS='[{"subject":"bi-demo","regions":["east"],"accessTags"
 
 销售问数的终端、HTTP 和 RPC 入口使用 Pi 进程内的 MCP 客户端调用这套工具。Pi 会在自己的会话里保留澄清和追问条件，在条件完整后把查询交给 MCP。两步查询仍由 Pi 依次提交。外部系统通过独立的 HTTP 入口调用同一套工具。基线订单练习使用自己的 Catalog 和查询入口。
 
-运行 `npm run verify:mcp`，对华东、华南身份分别通过 MCP 和 Pi 查数，与独立 PostgreSQL SQL 对账，并验证追问及区域隔离。该命令也包含在 `npm run verify:all` 中。
+运行 `npm run verify:mcp`，对华东、华南身份分别通过独立 MCP 和 Pi 的 HTTP/SSE 入口查数，和 PostgreSQL SQL 对账，并验证指标澄清、追问及区域隔离。默认用固定模型。运行 `npm run verify:mcp -- --live` 则使用 DeepSeek 重跑同一套验收。报告分别保存在 `.pi-local/mcp-verification.json` 和 `.pi-local/mcp-live.json`，记录金额、Catalog 版本和请求号。两种模式分别包含在 `npm run verify:all` 和 `npm run verify:all -- --live` 中。
 
 ## 本地版本
 

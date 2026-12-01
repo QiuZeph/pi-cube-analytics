@@ -63,6 +63,16 @@ export function postgresAnswers() {
   });
 }
 
+export function postgresGrossByRegion() {
+  return readAnswers({ grossByRegion: `SELECT r.region_id AS "region.id", r.region_name AS "region.name",
+  ${amount}::numeric(38,2)::text AS gross_revenue
+${sales}
+JOIN sales.regions r USING (region_id)
+WHERE ${october}
+GROUP BY r.region_id, r.region_name
+ORDER BY r.region_id ASC` }).grossByRegion.rows;
+}
+
 function grossTotal(region) {
   return `SELECT ${amount}::numeric(38,2)::text AS gross_revenue
 ${sales}

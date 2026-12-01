@@ -1,28 +1,53 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createLocalAuth } from "../src/adapters/http/identity-config.ts";
+import { createAnalyticsServer } from "../src/adapters/http/server.ts";
 import { createLocalMcpServer } from "../src/adapters/mcp/local-server.ts";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
 import stage4HttpModel from "../tests/fixtures/stage4-http-model.ts";
-import { exactAmount, postgresAnswers } from "./verification/stage3-postgres.mjs";
+import { exactAmount, postgresAnswers, postgresGrossByRegion } from "./verification/stage3-postgres.mjs";
 
+const args = process.argv.slice(2);
+assert.ok(!args.length || args.length === 1 && args[0] === "--live", "用法：npm run verify:mcp [-- --live]");
+const live = args.includes("--live");
+const model = process.env.DEEPSEEK_MODEL || "deepseek-flash";
+if (live) {
+  assert.ok(process.env.DEEPSEEK_API_KEY || (process.env.OPENAI_API_KEY
+    && /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/u.test(process.env.OPENAI_API_ENDPOINT ?? "")), "请配置 DeepSeek 凭据。");
+  assert.ok(!process.env.ANALYTICS_MODEL_PROVIDER && !process.env.ANALYTICS_MODEL_ID, "真实验收使用 DEEPSEEK_MODEL 选择模型。");
+}
+const batch = randomBytes(8).toString("hex");
 const users = ["east", "south"].map((region) => ({
-  subject: "mcp-check-" + region, regions: [region], accessTags: ["sales"], token: randomBytes(32).toString("base64url"),
+  subject: "mcp-check-" + region + "-" + batch, regions: [region], accessTags: ["sales"], token: randomBytes(32).toString("base64url"),
 }));
 const expected = postgresAnswers();
+const expectedRegions = postgresGrossByRegion();
 const normalize = (rows) => rows.map((row) => ({ ...row, gross_revenue: exactAmount(row.gross_revenue) }));
-const server = (await createLocalMcpServer(JSON.stringify(users))).listen(0, "127.0.0.1");
-await once(server, "listening");
-const url = new URL("http://127.0.0.1:" + server.address().port + "/mcp");
+const credentials = JSON.stringify(users);
+const mcp = (await createLocalMcpServer(credentials)).listen(0, "127.0.0.1");
+const http = createAnalyticsServer({
+  auth: createLocalAuth(credentials),
+  createSession: (identity, sessionId) => createAnalyticsSession(identity, {
+    sessionId,
+    ...(live ? {} : { model: { provider: "stage4-http", id: "analytics-fixture" }, additionalFactories: [stage4HttpModel] }),
+  }),
+}).listen(0, "127.0.0.1");
+await Promise.all([once(mcp, "listening"), once(http, "listening")]);
+const url = new URL("http://127.0.0.1:" + mcp.address().port + "/mcp");
+const httpUrl = "http://127.0.0.1:" + http.address().port;
 const input = {
   metric: "gross_revenue", time: { month: "2026-10" }, groupBy: ["product"],
   sort: { field: "gross_revenue", direction: "desc" }, limit: 5,
 };
+const report = [];
 
 try {
   assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(httpUrl + "/api/sessions", { method: "POST" })).status, 401);
   for (const user of users) {
     const [region] = user.regions;
     const client = new Client({ name: "mcp-verification", version: "1.0.0" });
@@ -47,38 +72,62 @@ try {
       assert.equal(denied.code, "FORBIDDEN");
       console.log("MCP", region, "查数与独立 PostgreSQL 一致，越区查询被拒绝。");
 
-      const session = await createAnalyticsSession(user, {
-        model: { provider: "stage4-http", id: "analytics-fixture" }, additionalFactories: [stage4HttpModel],
-      });
-      try {
-        const grouped = await call("cube_query", { metric: input.metric, time: input.time, groupBy: ["region"] });
-        assert.equal(grouped.kind, "result", JSON.stringify(grouped));
-        async function ask(question) {
-          const events = [];
-          await session.ask(question, (event) => events.push(event));
-          assert.equal(events.at(-1)?.type, "done");
-          return events;
-        }
-        const first = await ask("按区域列出 2026 年 10 月的销售总额");
-        const followup = await ask("改查全国");
-        for (const events of [first, followup]) {
-          const pi = events.find(({ type }) => type === "result");
-          assert.deepEqual(pi?.rows, grouped.rows, JSON.stringify(events));
-          assert.deepEqual(pi?.columns, grouped.columns);
-          assert.deepEqual(pi?.metric, grouped.metric);
-        }
-        const opposite = region === "east" ? "华南" : "华东";
-        const rejected = await ask("只查" + opposite + "销售额");
-        assert.equal(rejected.find(({ type }) => type === "error")?.code, "FORBIDDEN");
-        console.log("Pi", region, "首轮和追问都与 MCP 一致，越区追问被拒绝。");
-      } finally {
-        session.dispose();
+      const grouped = await call("cube_query", { metric: input.metric, time: input.time, groupBy: ["region"] });
+      assert.equal(grouped.kind, "result", JSON.stringify(grouped));
+      const expectedRows = expectedRegions.filter((row) => row["region.id"] === region);
+      assert.equal(expectedRows.length, 1);
+      assert.deepEqual(normalize(grouped.rows), normalize(expectedRows));
+      const headers = { Authorization: "Bearer " + user.token, "Content-Type": "application/json" };
+      const opened = await fetch(httpUrl + "/api/sessions", { method: "POST", headers, signal: AbortSignal.timeout(10000) });
+      assert.equal(opened.status, 201, await opened.clone().text());
+      const { sessionId } = await opened.json();
+      async function ask(question) {
+        const response = await fetch(httpUrl + "/api/sessions/" + sessionId + "/ask", {
+          method: "POST", headers, body: JSON.stringify({ question }), signal: AbortSignal.timeout(35000),
+        });
+        assert.equal(response.status, 200, await response.clone().text());
+        assert.match(response.headers.get("content-type"), /^text\/event-stream/u);
+        const events = (await response.text()).split("\n\n").filter(Boolean).map((frame) =>
+          JSON.parse(frame.split("\n").find((line) => line.startsWith("data: ")).slice(6)));
+        assert.equal(events.at(-1)?.type, "done");
+        assert.equal(events.filter(({ type }) => type === "done").length, 1);
+        return events;
       }
+      const first = await ask("按区域列出 2026 年 10 月的收入");
+      const clarification = first.find(({ type }) => type === "clarification");
+      assert.equal(clarification?.field, "metric", JSON.stringify(first));
+      assert.deepEqual(clarification.options.map(({ id }) => id).sort(), ["gross_revenue", "net_revenue"]);
+      assert.equal(first.some(({ type }) => type === "result"), false);
+      const confirmed = await ask("销售总额");
+      const followup = await ask("改查全国");
+      const piRequests = [];
+      for (const events of [confirmed, followup]) {
+        const pi = events.find(({ type }) => type === "result");
+        assert.deepEqual(pi?.rows, grouped.rows, JSON.stringify(events));
+        assert.deepEqual(pi.columns, grouped.columns);
+        assert.deepEqual(pi.metric, grouped.metric);
+        assert.deepEqual(pi.time, grouped.state.time);
+        assert.ok(pi.requestId && pi.catalogVersion === grouped.catalogVersion);
+        piRequests.push(pi.requestId);
+      }
+      const opposite = region === "east" ? "华南" : "华东";
+      const rejected = await ask("只查" + opposite + "销售额");
+      assert.equal(rejected.some(({ type }) => type === "result"), false);
+      assert.equal(rejected.find(({ type }) => type === "error")?.code, "FORBIDDEN", JSON.stringify(rejected));
+      report.push({ region, rows: grouped.rows, postgres: expectedRows, catalogVersion: grouped.catalogVersion,
+        mcpRequestId: grouped.requestId, piRequests, clarification: clarification.field, deniedCode: "FORBIDDEN" });
+      console.log("HTTP/SSE", region, "澄清、查数、追问与 MCP/PostgreSQL 对账通过，越区请求被拒绝。");
     } finally {
       await client.close();
     }
   }
+  const reports = new URL("../.pi-local/", import.meta.url);
+  await mkdir(reports, { recursive: true });
+  await writeFile(new URL(live ? "mcp-live.json" : "mcp-verification.json", reports),
+    JSON.stringify({ live, model: live ? model : "analytics-fixture", checks: report }, null, 2) + "\n");
 } finally {
-  server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
+  await Promise.all([mcp, http].map((server) => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  })));
 }

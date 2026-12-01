@@ -11,8 +11,12 @@ export default function stage4HttpModel(pi: ExtensionAPI) {
     const question = typeof user?.content === "string" ? user.content
       : user?.content.find((entry) => entry.type === "text")?.text;
     const month = question === "查询 2001 年 1 月销售额" ? "2001-01" : "2026-10";
-    const draft = question === "去掉区域筛选" ? { mode: "followup", region: null }
-      : question === "改查全国" ? { mode: "followup", region: null }
+    if (question === "按区域列出 2026 年 10 月的收入") {
+      return fauxAssistantMessage([fauxToolCall("cube_ask", { mode: "new", field: "metric", groupBy: ["region"], time: { month } })],
+        { stopReason: "toolUse" });
+    }
+    const draft: Parameters<typeof fauxToolCall>[1] = question === "销售总额" ? { mode: "new" }
+      : question === "去掉区域筛选" || question === "改查全国" ? { mode: "followup", region: null }
         : { mode: "new", metric: "gross_revenue", groupBy: ["region"], time: { month },
           ...(question === "只查华南销售额" ? { region: "south" } : {}),
           ...(question === "只查华东销售额" ? { region: "east" } : {}) };

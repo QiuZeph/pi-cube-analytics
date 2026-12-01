@@ -22,6 +22,7 @@ if (live) {
     { label: "阶段二：DeepSeek 联调", args: ["--env-file=.env", "scripts/verify-stage2.mjs", "--live"], timeout: 240_000 },
     { label: "阶段三：DeepSeek Few-shot 对比", args: ["--env-file=.env", "scripts/verify-stage3.mjs", "--live"], timeout: 660_000 },
     { label: "阶段四：DeepSeek RPC 联调", args: ["--env-file=.env", "scripts/verify-stage4.mjs", "--live"], timeout: 180_000 },
+    { label: "DeepSeek HTTP/SSE 与 MCP 对账", args: ["--env-file=.env", "scripts/verify-mcp.mjs", "--live"], timeout: 180_000 },
   );
 }
 
