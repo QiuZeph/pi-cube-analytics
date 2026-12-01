@@ -188,7 +188,7 @@ RPC 客户端在独立 Pi 子进程中发送 JSONL 请求，按请求 ID 关联�
 
 - 已完成：Pi SDK 会话、HTTP/SSE、RPC、本地身份权限、模拟 OIDC 登录/退出、空闲会话回收和退出联动；有真实 Cube/PostgreSQL 的本地验收脚本。
 - 待接真实环境：用组织实际的 OIDC 身份提供方完成登录、回调和授权映射验收。目前 OIDC 自动化测试使用本地模拟提供方。
-- 已提供独立的 HTTPS 测试部署，见[测试环境部署与回滚](./deploy/README.pilot.md)。实际 BI 或运营后台、组织身份和云环境可以在试点中接入。HTTP 问数当前采用单进程会话。
+- 已提供独立的 HTTPS 测试部署和[运营看板接入样例](./examples/dashboard/README.md)。实际 BI 或运营后台、组织身份和云环境可以在试点中接入。HTTP 问数当前采用单进程会话。
 
 ## MCP 查询接口
 

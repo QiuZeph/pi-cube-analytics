@@ -1,0 +1,33 @@
+:root {
+  color-scheme: light;
+  --ink: #152524;
+  --muted: #4b625e;
+  --canvas: #f1f5f2;
+  --surface: #fff;
+  --accent: #006955;
+  --line: #c6d6cf;
+  --head: #e3eee9;
+  --error: #8b2b21;
+  --sans: "Geist", "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--sans); }
+main { inline-size: min(100% - 2rem, 58rem); margin-inline: auto; padding-block: clamp(2.5rem, 9vw, 6rem); }
+h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 720; }
+header p, .receipt { color: var(--muted); line-height: 1.6; }
+form { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin-block: 2rem; }
+label { display: grid; gap: .5rem; font-size: .94rem; }
+input, select, button { min-block-size: 2.8rem; border: 1px solid var(--line); border-radius: .45rem; padding-inline: .85rem; font: inherit; }
+input, select { background: var(--surface); color: var(--ink); }
+button { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 650; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.table-wrap { max-block-size: 26rem; overflow: auto; border: 1px solid var(--line); border-radius: .65rem; background: var(--surface); }
+table { inline-size: 100%; border-collapse: separate; border-spacing: 0; }
+caption { text-align: start; font-weight: 700; font-size: 1.2rem; padding: 1rem; }
+th, td { padding: .85rem 1rem; text-align: start; border-block-start: 1px solid var(--line); }
+thead { position: sticky; inset-block-start: 0; background: var(--head); }
+td:last-child, thead th:last-child { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.notice { background: var(--surface); border: 1px solid var(--line); padding: 1rem; border-radius: .65rem; }
+.notice-error { color: var(--error); }
+.receipt { font-size: .85rem; overflow-wrap: anywhere; }
