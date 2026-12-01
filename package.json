@@ -19,6 +19,7 @@
     "verify:stage2": "node --env-file=.env scripts/verify-stage2.mjs",
     "verify:stage3": "node --env-file=.env scripts/verify-stage3.mjs",
     "verify:stage4": "node --env-file=.env scripts/verify-stage4.mjs",
+    "verify:all": "node scripts/verify-all.mjs",
     "test": "node --test",
     "typecheck": "tsc --project tsconfig.json"
   },
