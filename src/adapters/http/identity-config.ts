@@ -33,8 +33,8 @@ function readConfig(source: string, name: string): unknown {
   }
 }
 
-export function readDirectory(source: string) {
-  const directory = readConfig(source, "ANALYTICS_HTTP_DIRECTORY");
+export function readDirectory(source: string, name = "ANALYTICS_HTTP_DIRECTORY") {
+  const directory = readConfig(source, name);
   if (!directory || typeof directory !== "object" || Array.isArray(directory) || !Object.keys(directory).length) {
     throw new Error("身份目录至少需要一条授权。");
   }

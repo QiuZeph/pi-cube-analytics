@@ -5,10 +5,14 @@ import { catalogProfile } from "../../infrastructure/cube/catalog-profile.ts";
 import { readVerifiedCatalog } from "../../infrastructure/cube/catalog.ts";
 import { createLocalCubeClient } from "../../infrastructure/cube/client.ts";
 import { createLocalAuth } from "../http/identity-config.ts";
+import type { McpAuth } from "./auth.ts";
 import { createMcpHttpServer } from "./http.ts";
 
 export async function createLocalMcpServer(users: string, publicOrigin?: string) {
-  const auth = createLocalAuth(users, "ANALYTICS_MCP_LOCAL_USERS");
+  return createAuthenticatedMcpServer(createLocalAuth(users, "ANALYTICS_MCP_LOCAL_USERS"), publicOrigin);
+}
+
+export async function createAuthenticatedMcpServer(auth: McpAuth, publicOrigin?: string) {
   const { config, snapshotPath } = catalogProfile("sales");
   const cube = createLocalCubeClient();
   const snapshot = await readVerifiedCatalog(snapshotPath, config, await cube.meta());

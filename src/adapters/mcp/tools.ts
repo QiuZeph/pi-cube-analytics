@@ -3,6 +3,17 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Analytics } from "../../application/analytics.ts";
 import { maxRows } from "../../domain/query-state.ts";
+import { catalogScope, queryScope, type McpScope } from "./auth.ts";
+
+const toolScopes = new Map<string, McpScope>([
+  ["cube_search", catalogScope],
+  ["cube_dimensions", catalogScope],
+  ["cube_query", queryScope],
+]);
+
+export function requiredToolScope(name: unknown) {
+  return typeof name === "string" ? toolScopes.get(name) : undefined;
+}
 
 const text = z.string().trim().min(1).max(120);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
@@ -33,26 +44,28 @@ function reply(result: { kind: string }): CallToolResult {
   };
 }
 
-type Options = { requestSignal?: AbortSignal; localPiClient?: boolean };
+type Options = { requestSignal?: AbortSignal; localPiClient?: boolean; scopes?: ReadonlySet<string> };
 
-export function createSalesMcp(createApp: () => Analytics, { requestSignal, localPiClient = false }: Options = {}) {
+export function createSalesMcp(createApp: () => Analytics, { requestSignal, localPiClient = false, scopes }: Options = {}) {
   const server = new McpServer({ name: "pi-cube-analytics", version: "1.0.0" });
   const signalFor = (signal: AbortSignal) => requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
 
-  server.registerTool("cube_search", {
+  const canUse = (name: string) => !scopes || scopes.has(toolScopes.get(name) ?? "");
+
+  if (canUse("cube_search")) server.registerTool("cube_search", {
     description: "按名称或别名查找当前身份可用的销售指标。",
     inputSchema: z.strictObject({ term: text }),
     annotations: readOnly,
   }, async ({ term }, { signal }) => reply(await createApp().search(term, "metric", undefined, signalFor(signal))));
 
-  server.registerTool("cube_dimensions", {
+  if (canUse("cube_dimensions")) server.registerTool("cube_dimensions", {
     description: "列出指定指标的维度。可按名称或别名搜索维度，或按名称查找商品和授权区域。",
     inputSchema: z.strictObject({ metric: text, term: text.optional(), kind: z.enum(["dimension", "region", "product"]).optional() }),
     annotations: readOnly,
   }, async ({ metric, term = "", kind = "dimension" }, { signal }) =>
     reply(await createApp().search(term, kind, metric, signalFor(signal))));
 
-  server.registerTool("cube_query", {
+  if (canUse("cube_query")) server.registerTool("cube_query", {
     description: "执行一条完整的销售查询。time.endExclusive 不包含结束日，金额以字符串返回。",
     inputSchema: queryInput,
     annotations: readOnly,

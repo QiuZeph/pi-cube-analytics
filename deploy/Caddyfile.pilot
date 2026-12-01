@@ -11,7 +11,8 @@ https://{$PILOT_DOMAIN:localhost}:{$PILOT_PORT:8443} {
 		format json
 	}
 
-	handle /mcp {
+	@mcp path /mcp /.well-known/oauth-protected-resource/mcp
+	handle @mcp {
 		reverse_proxy mcp:3210
 	}
 	handle /mcp/health {

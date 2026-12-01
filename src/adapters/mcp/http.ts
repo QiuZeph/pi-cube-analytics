@@ -3,12 +3,12 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { Analytics } from "../../application/analytics.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { parseHttpsOrigin } from "../http/public-origin.ts";
-import type { HttpAuth } from "../http/server.ts";
-import { createSalesMcp } from "./tools.ts";
+import type { McpAuth } from "./auth.ts";
+import { createSalesMcp, requiredToolScope } from "./tools.ts";
 
 const maxBodyBytes = 16 * 1024;
 type Options = {
-  auth: Pick<HttpAuth, "authenticate" | "dispose">;
+  auth: McpAuth;
   createApp: (identity: AnalyticsIdentity) => Analytics;
   publicOrigin?: string;
   readiness?: () => Promise<boolean>;
@@ -49,7 +49,14 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 }
 
 export function createMcpHttpServer({ auth, createApp, publicOrigin, readiness }: Options) {
-  const publicSite = publicOrigin ? parseHttpsOrigin(publicOrigin, "ANALYTICS_MCP_ORIGIN") : undefined;
+  const oauth = auth.oauth;
+  const resource = oauth && new URL(oauth.metadata.resource);
+  const publicSite = publicOrigin ? parseHttpsOrigin(publicOrigin, "ANALYTICS_MCP_ORIGIN")
+    : resource?.protocol === "https:" ? resource : undefined;
+  if (resource && publicOrigin && resource.origin !== publicSite?.origin) {
+    throw new Error("ANALYTICS_MCP_OAUTH_RESOURCE 与 ANALYTICS_MCP_ORIGIN 必须使用相同来源。");
+  }
+  const bearerChallenge = oauth ? 'Bearer resource_metadata="' + oauth.metadataUrl + '"' : "Bearer";
   const server = createServer({ requestTimeout: 15_000 }, (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     void handle(request, response).catch((error: unknown) => {
@@ -76,10 +83,16 @@ export function createMcpHttpServer({ auth, createApp, publicOrigin, readiness }
       response.end(JSON.stringify({ status: ready ? "ready" : "unavailable" }));
       return;
     }
+    if (oauth && request.url === oauth.metadataPath && request.method === "GET") {
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify(oauth.metadata));
+      return;
+    }
     if (request.url !== "/mcp") return fail(response, 404, "MCP 路径不存在。");
     const identity = await auth.authenticate(request);
     if (!identity) {
-      response.setHeader("WWW-Authenticate", "Bearer");
+      const invalid = oauth && request.headers.authorization !== undefined ? ', error="invalid_token"' : "";
+      response.setHeader("WWW-Authenticate", bearerChallenge + invalid);
       return fail(response, 401, "需要有效的 MCP 调用令牌。");
     }
     if (request.method !== "POST") {
@@ -88,11 +101,22 @@ export function createMcpHttpServer({ auth, createApp, publicOrigin, readiness }
     }
 
     const body = await readBody(request);
+    const scopes = oauth ? identity.scopes ?? new Set<string>() : undefined;
+    if (scopes) {
+      for (const message of Array.isArray(body) ? body : [body]) {
+        if (message?.method !== "tools/call") continue;
+        const scope = requiredToolScope(message.params?.name);
+        if (scope && !scopes.has(scope)) {
+          response.setHeader("WWW-Authenticate", bearerChallenge + ', error="insufficient_scope", scope="' + scope + '"');
+          return fail(response, 403, "MCP 令牌缺少工具调用范围。");
+        }
+      }
+    }
     const disconnect = new AbortController();
     const onClose = () => { if (!response.writableEnded) disconnect.abort(); };
     response.once("close", onClose);
     if (response.destroyed) disconnect.abort();
-    const mcp = createSalesMcp(() => createApp(identity), { requestSignal: disconnect.signal });
+    const mcp = createSalesMcp(() => createApp(identity), { requestSignal: disconnect.signal, scopes });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     try {
       await mcp.connect(transport);

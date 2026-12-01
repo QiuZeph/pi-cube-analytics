@@ -214,6 +214,32 @@ ANALYTICS_MCP_LOCAL_USERS='[{"subject":"bi-demo","regions":["east"],"accessTags"
 
 运行 `npm run verify:mcp`，对华东、华南身份分别通过独立 MCP 和 Pi 的 HTTP/SSE 入口查数，和 PostgreSQL SQL 对账，并验证指标澄清、追问及区域隔离。默认用固定模型。运行 `npm run verify:mcp -- --live` 则使用 DeepSeek 重跑同一套验收。报告分别保存在 `.pi-local/mcp-verification.json` 和 `.pi-local/mcp-live.json`，记录金额、Catalog 版本和请求号。两种模式分别包含在 `npm run verify:all` 和 `npm run verify:all -- --live` 中。
 
+### OAuth 接入
+
+外部 MCP 客户端可通过受保护资源元数据发现授权服务器。服务验证签名、签发方、受众和有效期，再按访问令牌的 `sub` 匹配本地身份目录。令牌使用 `at+jwt` 类型、`RS256`、`PS256` 或 `ES256` 签名，并在 `scope` 声明中提供以空格分隔的授权范围。 [MCP Authorization 规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+
+```dotenv
+ANALYTICS_MCP_AUTH=oauth
+ANALYTICS_MCP_OAUTH_ISSUER=https://id.example.com
+ANALYTICS_MCP_OAUTH_JWKS_URI=https://id.example.com/jwks
+ANALYTICS_MCP_OAUTH_RESOURCE=https://analytics.example.com/mcp
+ANALYTICS_MCP_DIRECTORY='{"sales-east":{"regions":["east"],"accessTags":["sales"]}}'
+```
+
+将 `ANALYTICS_MCP_OAUTH_RESOURCE` 设为客户端访问的完整 MCP 地址，并将相同地址作为授权服务器的资源标识和 JWT 受众。若经 HTTPS 反向代理部署，将 `/mcp` 和 `/.well-known/oauth-protected-resource/mcp` 转发给 MCP 服务。使用 HTTPS 测试部署时，同样的变量可写入 `.env.pilot`，资源地址使用测试网关的域名和端口。
+
+`catalog:read` 授权调用 `cube_search` 和 `cube_dimensions`，`query:execute` 授权调用 `cube_query`。工具列表只显示当前令牌可调用的工具。令牌缺失或无效时返回 HTTP 401，工具范围不足时返回 HTTP 403。区域隔离、指标标签和 Cube 成员权限仍由服务端执行。
+
+运行 `node --test tests/mcp-oauth.test.mjs`，以本地模拟授权服务器和 MCP SDK 客户端验证发现、取令牌、工具范围和应用权限。导入销售数据并生成 Catalog 后，可在 PowerShell 中连接本地 Cube 重跑同一组检查。
+
+```powershell
+$env:ANALYTICS_VERIFY_OAUTH_CUBE = '1'
+node --env-file=.env --test tests/mcp-oauth.test.mjs
+Remove-Item Env:ANALYTICS_VERIFY_OAUTH_CUBE
+```
+
+组织身份提供方的实际授权流程、令牌配置和成员映射另行联调。
+
 ## 本地版本
 
 | 项目 | 版本或位置 |
