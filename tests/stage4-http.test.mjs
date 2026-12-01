@@ -8,10 +8,15 @@ const identities = {
   south: { subject: "south-user", accessTags: ["sales"], regions: ["south"] },
 };
 
-async function start(t, createSession) {
+async function start(t, createSession, serverOptions = {}) {
+  const { auth, ...options } = serverOptions;
   const server = createAnalyticsServer({
-    auth: { authenticate: (request) => identities[request.headers.authorization] },
+    auth: auth ?? { authenticate: (request) => {
+      const identity = identities[request.headers.authorization];
+      return identity && { ...identity, authSessionId: request.headers.authorization + "-credential" };
+    } },
     createSession,
+    ...options,
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -81,4 +86,113 @@ test("closing the SSE stream aborts the active turn and concurrent calls are rej
   assert.equal((await send(path + "/ask", "east", "POST", { question: "并发请求" })).status, 409);
   await response.body.cancel();
   await aborted;
+});
+
+test("idle sessions are cancelled and disposed before a new session is admitted", async (t) => {
+  let now = 1_000;
+  const closed = [];
+  const { send, newSession } = await start(t, async (_identity, id) => ({
+    async ask() {},
+    async abort() { closed.push([id, "abort"]); },
+    dispose() { closed.push([id, "dispose"]); },
+  }), { now: () => now, sessionIdleTimeoutMs: 100, sessionSweepIntervalMs: 10_000 });
+
+  const oldSession = await newSession("east");
+  now += 100;
+  assert.equal((await send("/api/sessions", "east")).status, 201);
+  assert.equal((await send(oldSession + "/ask", "east", "POST", { question: "旧会话" })).status, 404);
+  assert.deepEqual(closed, [[oldSession.split("/").at(-1), "abort"], [oldSession.split("/").at(-1), "dispose"]]);
+});
+
+test("periodic cleanup reclaims an idle session without waiting for another request", async (t) => {
+  let now = 1_000;
+  let abortCount = 0;
+  let disposeCount = 0;
+  const { send, newSession } = await start(t, async () => ({
+    async ask() {},
+    async abort() { abortCount++; },
+    dispose() { disposeCount++; },
+  }), { now: () => now, sessionIdleTimeoutMs: 100, sessionSweepIntervalMs: 5 });
+
+  const path = await newSession("east");
+  now += 100;
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(abortCount, 1);
+  assert.equal(disposeCount, 1);
+  assert.equal((await send(path + "/ask", "east", "POST", { question: "已经回收" })).status, 404);
+});
+
+test("session limits apply per subject so one identity cannot occupy the whole process quota", async (t) => {
+  const { send, newSession } = await start(t, async () => ({
+    async ask() {}, async abort() {}, dispose() {},
+  }), { maxSessions: 4, maxSessionsPerSubject: 2 });
+
+  await newSession("east");
+  const eastSecond = await newSession("east");
+  assert.equal((await send("/api/sessions", "east")).status, 429);
+  assert.equal((await send("/api/sessions", "south")).status, 201);
+  assert.equal((await send(eastSecond, "east", "DELETE")).status, 204);
+  assert.equal((await send("/api/sessions", "east")).status, 201);
+});
+
+test("an active query does not count as an idle session", async (t) => {
+  let now = 1_000;
+  let finishAsk;
+  let signalStarted;
+  const started = new Promise((resolve) => { signalStarted = resolve; });
+  const auth = { authenticate: (request) => {
+    const identity = identities[request.headers.authorization];
+    return identity && { ...identity, authSessionId: "active-auth", authExpiresAt: 10_000,
+      isActive: () => now < 10_000 };
+  } };
+  const { send, newSession } = await start(t, async () => ({
+    async ask(_question, emit) {
+      emit({ type: "progress", message: "查询进行中" });
+      signalStarted();
+      await new Promise((resolve) => { finishAsk = resolve; });
+    },
+    async abort() { finishAsk?.(); },
+    dispose() {},
+  }), { auth, now: () => now, sessionIdleTimeoutMs: 100, sessionSweepIntervalMs: 10_000 });
+
+  const activePath = await newSession("east");
+  const activeResponsePromise = send(activePath + "/ask", "east", "POST", { question: "运行中的问题" });
+  const activeResponse = await activeResponsePromise;
+  await started;
+  now = 1_100;
+  assert.equal((await send("/api/sessions", "east")).status, 201);
+  finishAsk();
+  await activeResponse.text();
+  assert.equal((await send(activePath, "east", "DELETE")).status, 204);
+});
+
+test("expired login credentials cancel even a currently running query", async (t) => {
+  let now = 1_000;
+  let finishAsk;
+  let signalStarted;
+  let abortCount = 0;
+  const started = new Promise((resolve) => { signalStarted = resolve; });
+  const auth = { authenticate: (request) => {
+    const identity = identities[request.headers.authorization];
+    return identity && { ...identity, authSessionId: "expiring-auth", authExpiresAt: 1_100,
+      isActive: () => now < 1_100 };
+  } };
+  const { send, newSession } = await start(t, async () => ({
+    async ask(_question, emit) {
+      emit({ type: "progress", message: "查询进行中" });
+      signalStarted();
+      await new Promise((resolve) => { finishAsk = resolve; });
+    },
+    async abort() { abortCount++; finishAsk?.(); },
+    dispose() {},
+  }), { auth, now: () => now, sessionIdleTimeoutMs: 10_000, sessionSweepIntervalMs: 10_000 });
+
+  const path = await newSession("east");
+  const activeResponse = await send(path + "/ask", "east", "POST", { question: "凭据到期时的查询" });
+  await started;
+  now = 1_100;
+  assert.equal((await send("/health", undefined, "GET")).status, 200);
+  assert.equal(abortCount, 1);
+  await activeResponse.text();
+  assert.equal((await send(path + "/ask", "east", "POST", { question: "过期后不可继续" })).status, 401);
 });

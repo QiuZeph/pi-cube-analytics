@@ -157,7 +157,7 @@ $session = Invoke-RestMethod -Method Post -Uri "$base/api/sessions" -Headers @{ 
   curl.exe -N -H "Authorization: Bearer $analyticsToken" -H "Content-Type: application/json" --data-binary '@-' "$base/api/sessions/$($session.sessionId)/ask"
 ```
 
-追问继续使用同一个会话 ID。完成后可用 `DELETE /api/sessions/{id}` 关闭会话。会话 JSONL 和追踪按身份哈希及会话 ID 放在 `.pi-local/host/` 下。当前 HTTP 宿主是单进程，会话 ID 随进程结束失效。正式多副本前应确定会话归属和共享存储方案。
+追问继续使用同一个会话 ID。完成后可用 `DELETE /api/sessions/{id}` 关闭会话。每个身份最多同时持有 8 个问数会话，进程总量上限为 64；会话空闲 30 分钟后会自动取消并释放，进行中的问题不会因空闲计时被打断。OIDC 退出、身份凭据到期或用同一浏览器重新登录时，关联会话会被取消并释放；正在执行的请求也会一并取消。会话 JSONL 和追踪按身份哈希及会话 ID 放在 `.pi-local/host/` 下。当前 HTTP 宿主是单进程，会话 ID 随进程结束失效。正式多副本前应确定会话归属和共享存储方案。
 
 ### RPC 与 OIDC
 

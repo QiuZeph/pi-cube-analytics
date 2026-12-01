@@ -63,7 +63,10 @@ export function createLocalAuth(source: string): HttpAuth {
   return {
     authenticate(request) {
       const token = /^Bearer ([A-Za-z0-9_-]{32,128})$/iu.exec(request.headers.authorization ?? "")?.[1];
-      return token ? tokens.get(fingerprint(token)) : undefined;
+      if (!token) return;
+      const authSessionId = fingerprint(token);
+      const identity = tokens.get(authSessionId);
+      return identity && { ...identity, authSessionId, isActive: () => tokens.has(authSessionId) };
     },
     dispose() { tokens.clear(); },
   };

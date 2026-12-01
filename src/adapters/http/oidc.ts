@@ -47,6 +47,7 @@ export async function createOidcAuth(options: Options): Promise<HttpAuth> {
   enableNonRepudiationChecks(configuration);
   const transactions = new Map<string, { verifier: string; nonce: string; expires: number }>();
   const sessions = new Map<string, { subject: string; expires: number }>();
+  const revocationListeners = new Set<(authSessionId: string) => Promise<void> | void>();
   const secure = callback.protocol === "https:" ? "; Secure" : "";
   const cookie = (name: string, value: string, path: string, seconds: number) =>
     name + "=" + value + "; Path=" + path + "; HttpOnly; SameSite=Lax; Max-Age=" + seconds + secure;
@@ -65,16 +66,44 @@ export async function createOidcAuth(options: Options): Promise<HttpAuth> {
     for (const [key, value] of entries) if (value.expires <= Date.now()) entries.delete(key);
   }
 
+  async function revokeSession(token: string) {
+    if (!sessions.delete(token)) return;
+    await Promise.all([...revocationListeners].map(async (listener) => {
+      try { await listener(token); } catch { /* revocation remains effective even if cleanup fails */ }
+    }));
+  }
+
+  async function removeExpiredSessions() {
+    await Promise.all([...sessions.entries()]
+      .filter(([, session]) => session.expires <= Date.now())
+      .map(([token]) => revokeSession(token)));
+  }
+
   return {
-    authenticate(request) {
+    async authenticate(request) {
       const token = cookieValue(request, sessionCookie);
       if (!token) return;
       const session = sessions.get(token);
-      if (!session || session.expires <= Date.now()) {
-        sessions.delete(token);
+      if (!session) return;
+      if (session.expires <= Date.now()) {
+        await revokeSession(token);
         return;
       }
-      return options.directory.get(session.subject);
+      const identity = options.directory.get(session.subject);
+      if (!identity) {
+        await revokeSession(token);
+        return;
+      }
+      return {
+        ...identity,
+        authSessionId: token,
+        authExpiresAt: session.expires,
+        isActive: () => sessions.get(token) === session && session.expires > Date.now(),
+      };
+    },
+    onRevoke(listener) {
+      revocationListeners.add(listener);
+      return () => revocationListeners.delete(listener);
     },
     async handle(request, response, url) {
       if (request.method === "GET" && url.pathname === "/auth/login") {
@@ -119,9 +148,9 @@ export async function createOidcAuth(options: Options): Promise<HttpAuth> {
           respond(response, 403, { error: "当前身份未获问数权限。" }, [clearTransaction()]);
           return true;
         }
-        removeExpired(sessions);
+        await removeExpiredSessions();
         const oldSession = cookieValue(request, sessionCookie);
-        if (oldSession) sessions.delete(oldSession);
+        if (oldSession) await revokeSession(oldSession);
         if (sessions.size >= maxLogins) {
           respond(response, 503, { error: "可用登录会话已满，请稍后重试。" }, [clearTransaction()]);
           return true;
@@ -138,7 +167,7 @@ export async function createOidcAuth(options: Options): Promise<HttpAuth> {
       }
       if (request.method === "POST" && url.pathname === "/auth/logout") {
         const token = cookieValue(request, sessionCookie);
-        if (token) sessions.delete(token);
+        if (token) await revokeSession(token);
         respond(response, 200, { authenticated: false }, [clearSession()]);
         return true;
       }

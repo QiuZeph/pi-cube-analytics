@@ -4,19 +4,38 @@ import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import type { HostEvent, HostSession } from "../pi/sdk-session.ts";
 
 export type HttpAuth = {
-  authenticate: (request: IncomingMessage) => AnalyticsIdentity | undefined | Promise<AnalyticsIdentity | undefined>;
+  authenticate: (request: IncomingMessage) => AuthenticatedIdentity | undefined | Promise<AuthenticatedIdentity | undefined>;
   handle?: (request: IncomingMessage, response: ServerResponse, url: URL) => Promise<boolean>;
+  onRevoke?: (listener: (authSessionId: string) => Promise<void> | void) => () => void;
   dispose?: () => void;
+};
+
+export type AuthenticatedIdentity = AnalyticsIdentity & {
+  authSessionId: string;
+  authExpiresAt?: number;
+  isActive?: () => boolean;
 };
 
 type Options = {
   auth: HttpAuth;
   createSession: (identity: AnalyticsIdentity, sessionId: string) => Promise<HostSession>;
   origin?: string;
+  maxSessions?: number;
+  maxSessionsPerSubject?: number;
+  sessionIdleTimeoutMs?: number;
+  sessionSweepIntervalMs?: number;
+  now?: () => number;
 };
 
-type Entry = { identity: AnalyticsIdentity; session: HostSession; busy: boolean };
-const maxSessions = 64;
+type Entry = {
+  identity: AnalyticsIdentity;
+  authSessionId: string;
+  authExpiresAt?: number;
+  session: HostSession;
+  busy: boolean;
+  lastActivityAt: number;
+  closing?: Promise<void>;
+};
 const maxBodyBytes = 8192;
 
 class HttpError extends Error {
@@ -95,50 +114,122 @@ async function streamTurn(response: ServerResponse, session: HostSession, questi
   }
 }
 
-export function createAnalyticsServer({ auth, createSession, origin }: Options) {
+export function createAnalyticsServer({
+  auth, createSession, origin, maxSessions = 64, maxSessionsPerSubject = 8,
+  sessionIdleTimeoutMs = 30 * 60_000, sessionSweepIntervalMs = 10_000, now = Date.now,
+}: Options) {
+  for (const [name, value] of Object.entries({ maxSessions, maxSessionsPerSubject, sessionIdleTimeoutMs, sessionSweepIntervalMs })) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(name + " 必须为正整数。");
+  }
   const sessions = new Map<string, Entry>();
   let creating = 0;
+  const creatingBySubject = new Map<string, number>();
+  const creatingByAuthSession = new Map<string, number>();
+  const revokedAuthSessions = new Set<string>();
+  let sweepTask: Promise<void> | undefined;
+
+  function increment(map: Map<string, number>, key: string, amount: number) {
+    const next = (map.get(key) ?? 0) + amount;
+    if (next > 0) map.set(key, next);
+    else map.delete(key);
+  }
+
+  async function disposeSession(session: HostSession) {
+    try { await session.abort(); } catch { /* cleanup continues */ }
+    try { session.dispose(); } catch { /* cleanup continues */ }
+  }
+
+  function closeSession(sessionId: string, entry: Entry) {
+    if (entry.closing) return entry.closing;
+    entry.closing = (async () => {
+      await disposeSession(entry.session);
+      if (sessions.get(sessionId) === entry) sessions.delete(sessionId);
+    })();
+    return entry.closing;
+  }
+
+  async function sweepSessions() {
+    if (sweepTask) return sweepTask;
+    const timestamp = now();
+    const expired = [...sessions.entries()].filter(([, entry]) => !entry.closing
+      && (entry.authExpiresAt !== undefined && entry.authExpiresAt <= timestamp
+        || !entry.busy && timestamp - entry.lastActivityAt >= sessionIdleTimeoutMs));
+    sweepTask = Promise.all(expired.map(([id, entry]) => closeSession(id, entry))).then(() => {}).finally(() => {
+      sweepTask = undefined;
+    });
+    return sweepTask;
+  }
+
+  const unsubscribeRevocations = auth.onRevoke?.(async (authSessionId) => {
+    if ((creatingByAuthSession.get(authSessionId) ?? 0) > 0) revokedAuthSessions.add(authSessionId);
+    const owned = [...sessions.entries()].filter(([, entry]) => entry.authSessionId === authSessionId);
+    await Promise.all(owned.map(([id, entry]) => closeSession(id, entry)));
+  });
+
+  const sweepTimer = setInterval(() => { void sweepSessions(); }, sessionSweepIntervalMs);
+  sweepTimer.unref();
+
   const server = createServer({ headersTimeout: 10000, requestTimeout: 30000 }, async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (request.headers.origin && request.headers.origin !== origin) {
         throw new HttpError(403, "请求来源不受信任。");
       }
+      await sweepSessions();
       if (await auth.handle?.(request, response, url)) return;
       if (url.pathname === "/health" && request.method === "GET") {
         json(response, 200, { status: "ready" });
         return;
       }
-      const identity = await auth.authenticate(request);
-      if (!identity) throw new HttpError(401, "请先提供有效的登录凭据。");
+      const principal = await auth.authenticate(request);
+      if (!principal || principal.isActive?.() === false) throw new HttpError(401, "请先提供有效的登录凭据。");
+      const identity: AnalyticsIdentity = {
+        subject: principal.subject, regions: [...principal.regions], accessTags: [...principal.accessTags],
+      };
       if (url.pathname === "/api/sessions" && request.method === "POST") {
-        if (sessions.size + creating >= maxSessions) throw new HttpError(503, "会话数已达到上限，请关闭一个会话。");
+        const subjectCreating = creatingBySubject.get(identity.subject) ?? 0;
+        const subjectSessions = [...sessions.values()].filter((entry) => entry.identity.subject === identity.subject).length;
+        if (subjectSessions + subjectCreating >= maxSessionsPerSubject) {
+          throw new HttpError(429, "当前身份的问数会话已达到上限，请关闭或等待空闲会话回收。");
+        }
+        if (sessions.size + creating >= maxSessions) throw new HttpError(503, "问数服务当前会话已满，请稍后重试。");
         const sessionId = randomUUID();
         creating++;
+        increment(creatingBySubject, identity.subject, 1);
+        increment(creatingByAuthSession, principal.authSessionId, 1);
         try {
           const session = await createSession(identity, sessionId);
+          if (revokedAuthSessions.has(principal.authSessionId) || principal.isActive?.() === false) {
+            await disposeSession(session);
+            throw new HttpError(401, "登录凭据已失效，请重新登录。");
+          }
           if (response.destroyed) {
-            session.dispose();
+            await disposeSession(session);
             return;
           }
-          sessions.set(sessionId, { identity, session, busy: false });
+          sessions.set(sessionId, {
+            identity, authSessionId: principal.authSessionId, authExpiresAt: principal.authExpiresAt,
+            session, busy: false, lastActivityAt: now(),
+          });
           json(response, 201, { sessionId });
         } finally {
           creating--;
+          increment(creatingBySubject, identity.subject, -1);
+          increment(creatingByAuthSession, principal.authSessionId, -1);
+          if ((creatingByAuthSession.get(principal.authSessionId) ?? 0) === 0) revokedAuthSessions.delete(principal.authSessionId);
         }
         return;
       }
 
       const path = /^\/api\/sessions\/([0-9a-f-]{36})(\/ask)?$/u.exec(url.pathname);
-      const entry = path && sessions.get(path[1]);
-      if (!entry || !sameAccess(entry.identity, identity)) throw new HttpError(404, "未找到该会话。");
+      if (!path) throw new HttpError(404, "未找到该会话。");
+      const candidate = sessions.get(path[1]);
+      const entry = candidate && !candidate.closing ? candidate : undefined;
+      if (!entry || entry.authSessionId !== principal.authSessionId || !sameAccess(entry.identity, identity)) {
+        throw new HttpError(404, "未找到该会话。");
+      }
       if (!path[2] && request.method === "DELETE") {
-        sessions.delete(path[1]);
-        try {
-          await entry.session.abort();
-        } finally {
-          entry.session.dispose();
-        }
+        await closeSession(path[1], entry);
         response.writeHead(204).end();
         return;
       }
@@ -148,10 +239,12 @@ export function createAnalyticsServer({ auth, createSession, origin }: Options) 
       try {
         const question = await readQuestion(request);
         if (response.destroyed) return;
-        if (!sessions.has(path[1])) throw new HttpError(404, "会话已关闭。");
+        if (entry.closing || sessions.get(path[1]) !== entry) throw new HttpError(404, "会话已关闭。");
+        entry.lastActivityAt = now();
         await streamTurn(response, entry.session, question);
       } finally {
         entry.busy = false;
+        if (!entry.closing) entry.lastActivityAt = now();
       }
     } catch (error) {
       if (response.destroyed || response.writableEnded) return;
@@ -161,9 +254,10 @@ export function createAnalyticsServer({ auth, createSession, origin }: Options) 
     }
   });
   server.on("close", () => {
-    for (const { session } of sessions.values()) session.dispose();
-    sessions.clear();
-    auth.dispose?.();
+    clearInterval(sweepTimer);
+    unsubscribeRevocations?.();
+    void Promise.all([...sessions.entries()].map(([id, entry]) => closeSession(id, entry)))
+      .finally(() => auth.dispose?.());
   });
   return server;
 }

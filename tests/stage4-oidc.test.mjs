@@ -55,14 +55,44 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
 
   let implementation;
   const seen = [];
+  const sessionPaths = [];
+  const hosts = [];
+  let abortCount = 0;
+  let disposeCount = 0;
+  let blockNextCreation = false;
+  let creationStarted;
+  let releaseCreation;
+  const attachRevocationListeners = [];
   const origin = await listen(t, createAnalyticsServer({
     auth: {
       authenticate: (...args) => implementation.authenticate(...args),
       handle: (...args) => implementation.handle(...args),
+      onRevoke(listener) {
+        let remove;
+        let active = true;
+        const attach = () => { if (active) remove = implementation.onRevoke(listener); };
+        attachRevocationListeners.push(attach);
+        return () => { active = false; remove?.(); };
+      },
     },
     createSession: async (identity) => {
       seen.push(identity);
-      return { async ask() {}, async abort() {}, dispose() {} };
+      if (blockNextCreation) {
+        blockNextCreation = false;
+        creationStarted();
+        await new Promise((resolve) => { releaseCreation = resolve; });
+      }
+      let finishAsk;
+      const host = {
+        async ask(_question, emit) {
+          emit({ type: "progress", message: "正在处理查询条件与数据。" });
+          await new Promise((resolve) => { finishAsk = resolve; });
+        },
+        async abort() { abortCount++; finishAsk?.(); },
+        dispose() { disposeCount++; },
+      };
+      hosts.push(host);
+      return host;
     },
   }));
   const redirectUri = origin + "/auth/callback";
@@ -73,8 +103,9 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
       ["oidc-south", { subject: "oidc-south", accessTags: ["sales"], regions: ["south"] }],
     ]),
   });
+  attachRevocationListeners.forEach((attach) => attach());
   const cookie = (response, prefix) => response.headers.getSetCookie().find((value) => value.startsWith(prefix))?.split(";")[0];
-  async function beginLogin(subject, code, { wrongNonce = false, wrongSignature = false } = {}) {
+  async function beginLogin(subject, code, { wrongNonce = false, wrongSignature = false, sessionCookie } = {}) {
     const login = await fetch(origin + "/auth/login", { redirect: "manual" });
     assert.equal(login.status, 302);
     const authUrl = new URL(login.headers.get("location"));
@@ -88,7 +119,7 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
     const state = authUrl.searchParams.get("state");
     const transaction = cookie(login, "analytics_oidc_tx=");
     const callback = (suppliedState = state) => fetch(redirectUri + "?" + new URLSearchParams({ code, state: suppliedState }),
-      { headers: { cookie: transaction } });
+      { headers: { cookie: [transaction, sessionCookie].filter(Boolean).join("; ") } });
     return callback;
   }
   const east = await beginLogin("oidc-east", "one");
@@ -102,10 +133,53 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
   const southCookie = cookie(southSession, "analytics_oidc_session=");
   assert.notEqual(eastCookie, southCookie);
   for (const session of [eastCookie, southCookie]) {
-    assert.equal((await fetch(origin + "/api/sessions", { method: "POST", headers: { cookie: session } })).status, 201);
+    const created = await fetch(origin + "/api/sessions", { method: "POST", headers: { cookie: session } });
+    assert.equal(created.status, 201);
+    sessionPaths.push("/api/sessions/" + (await created.json()).sessionId);
   }
   assert.deepEqual(seen.map(({ regions }) => regions), [["east"], ["south"]]);
   assert.equal((await (await beginLogin("outsider", "three"))()).status, 403);
   assert.equal((await (await beginLogin("oidc-east", "four", { wrongNonce: true }))()).status, 400);
   assert.equal((await (await beginLogin("oidc-east", "five", { wrongSignature: true }))()).status, 400);
+
+  const reauthenticated = await (await beginLogin("oidc-east", "six", { sessionCookie: eastCookie }))();
+  const reauthenticatedCookie = cookie(reauthenticated, "analytics_oidc_session=");
+  assert.equal(abortCount, 1);
+  assert.equal(disposeCount, 1);
+  const replacement = await fetch(origin + "/api/sessions", { method: "POST", headers: { cookie: reauthenticatedCookie } });
+  assert.equal(replacement.status, 201);
+  const replacementPath = "/api/sessions/" + (await replacement.json()).sessionId;
+  assert.equal((await fetch(origin + sessionPaths[0] + "/ask", {
+    method: "POST", headers: { cookie: reauthenticatedCookie, "content-type": "application/json" },
+    body: JSON.stringify({ question: "重新登录后不能接管旧会话" }),
+  })).status, 404);
+
+  const activeAsk = await fetch(origin + replacementPath + "/ask", {
+    method: "POST", headers: { cookie: reauthenticatedCookie, "content-type": "application/json" },
+    body: JSON.stringify({ question: "等待中的查询" }),
+  });
+  assert.equal(activeAsk.status, 200);
+  assert.equal((await fetch(origin + "/auth/logout", { method: "POST", headers: { cookie: reauthenticatedCookie } })).status, 200);
+  assert.equal(abortCount, 2);
+  assert.equal(disposeCount, 2);
+  await activeAsk.text();
+  assert.equal((await fetch(origin + replacementPath + "/ask", {
+    method: "POST", headers: { cookie: reauthenticatedCookie, "content-type": "application/json" },
+    body: JSON.stringify({ question: "退出后不可继续" }),
+  })).status, 401);
+
+  const eastAgain = await (await beginLogin("oidc-east", "seven"))();
+  const eastAgainCookie = cookie(eastAgain, "analytics_oidc_session=");
+  const creationBegun = new Promise((resolve) => { creationStarted = resolve; });
+  blockNextCreation = true;
+  const pendingCreate = fetch(origin + "/api/sessions", { method: "POST", headers: { cookie: eastAgainCookie } });
+  await creationBegun;
+  assert.equal((await fetch(origin + "/auth/logout", {
+    method: "POST", headers: { cookie: eastAgainCookie },
+  })).status, 200);
+  releaseCreation();
+  assert.equal((await pendingCreate).status, 401);
+  assert.equal(abortCount, 3);
+  assert.equal(disposeCount, 3);
+  assert.equal(hosts.length, 4);
 });
