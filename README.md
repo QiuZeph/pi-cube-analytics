@@ -125,6 +125,53 @@ npm run verify:stage3 -- --live
 
 [示例文件](./config/sales-exemplars.json)保留已对账的过滤、趋势、排名和比较案例。两组评测开始前用独立 SQL 对账，报告记录 SQL、预期和实际结果。按问题关键词选择，每种类型最多注入一条，发给模型的内容只有示例问题和工具参数。练习时如果要关闭示例，在启动前将 `ANALYTICS_FEW_SHOT` 设为 `0`。交互追踪存入 `.pi-local/sales/traces.jsonl`，按 `traceId` 查看原问题、目录版本和工具调用。每次 Cube 请求单独记录请求号、耗时、返回行数或错误码，第二步失败时仍保留第一步的记录。
 
+## 第 4 阶段 · SDK/SSE、RPC 与权限验收
+
+Node.js 宿主用 Pi SDK 为每个会话装配原来的三个问数工具，并将进度、澄清、结果、错误和结束事件发给客户端。结果表格来自工具。模型文字只在与服务端核验的事实文本完全一致时发出，其余情况由服务端按实际结果生成说明。连接中断会请求 Pi 取消当前回合。
+
+### 本地启动与验证
+
+```powershell
+docker compose --env-file .env -f deploy/compose.yaml up -d --wait
+npm run sales:setup
+npm run catalog:sales
+npm run verify:stage4
+```
+
+验收使用两组本地身份和真实 Cube、PostgreSQL。华东与华南身份用同一题对账，跨区查询被拒绝，「改查全国」仍只返回授权区域。测试还会模拟模型输出「170 万元」，检查 SSE 事件中没有该文字，并验证会话串用、客户端断开取消、OIDC 登录及 RPC 生命周期。HTTP 对账证据保存在 `.pi-local/stage4-http.json`。
+
+本地手动体验时，在 `.env` 中配置下面的内容。用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` 生成令牌，并替换示例中的占位值。
+
+```dotenv
+ANALYTICS_HTTP_AUTH=local
+ANALYTICS_HTTP_LOCAL_USERS='[{"subject":"east-demo","regions":["east"],"accessTags":["sales"],"token":"填入刚生成的令牌"}]'
+```
+
+在项目目录执行 `npm run serve`。服务监听 `127.0.0.1:3200`。在另一 PowerShell 终端运行下列命令，从本地配置读取令牌，创建会话并查看 SSE。
+
+```powershell
+$base = 'http://127.0.0.1:3200'
+$analyticsToken = node --env-file=.env -p 'JSON.parse(process.env.ANALYTICS_HTTP_LOCAL_USERS)[0].token'
+$session = Invoke-RestMethod -Method Post -Uri "$base/api/sessions" -Headers @{ Authorization = "Bearer $analyticsToken" }
+@{ question = '按区域列出 2026 年 10 月的销售总额' } | ConvertTo-Json -Compress |
+  curl.exe -N -H "Authorization: Bearer $analyticsToken" -H "Content-Type: application/json" --data-binary '@-' "$base/api/sessions/$($session.sessionId)/ask"
+```
+
+追问继续使用同一个会话 ID。完成后可用 `DELETE /api/sessions/{id}` 关闭会话。会话 JSONL 和追踪按身份哈希及会话 ID 放在 `.pi-local/host/` 下。当前 HTTP 宿主是单进程，会话 ID 随进程结束失效。正式多副本前应确定会话归属和共享存储方案。
+
+### RPC 与 OIDC
+
+```powershell
+npm run ask:rpc -- --sales '查 2026 年 10 月华东销售额最高的五种商品' '只看华南'
+npm run verify:stage4 -- --live
+```
+
+RPC 客户端在独立 Pi 子进程中发送 JSONL 请求，按请求 ID 关联响应。进程收到 Ctrl+C 后请求 Pi 取消当前回合。默认验收用固定模型，`--live` 额外运行真实 DeepSeek 的 RPC 对账。
+
+组织接入时，将 `ANALYTICS_HTTP_AUTH` 设为 `oidc`，配置 `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` 和登记在身份提供方的 `OIDC_REDIRECT_URI`。回调路径为 `/auth/callback`，用户从 `/auth/login` 发起登录。服务从已校验的 ID Token 取 `sub`，并在服务端身份目录中查询授权。例如 `ANALYTICS_HTTP_DIRECTORY='{"oidc-subject":{"regions":["east"],"accessTags":["sales"]}}'`。Cube 使用服务端签发的短期凭据执行行和成员权限。部署到组织环境时，按实际身份提供方验证回调、权限和 TLS，再开放访问。
+
+旧入口 `npm run ask:sales` 可以继续用于本地练习，HTTP 和 RPC 有各自的启动命令。MCP 和云端部署在确定调用系统及目标环境后按第四阶段方案接入。
+
 ## 本地版本
 
 | 项目 | 版本或位置 |

@@ -1,0 +1,116 @@
+import type { Analytics } from "../../application/analytics.ts";
+import type { QueryState } from "../../domain/query-state.ts";
+
+type QueryOutcome = Awaited<ReturnType<Analytics["query"]>>;
+type CatalogOption = { id: string; label?: string; title?: string };
+type Outcome = QueryOutcome | { kind: "candidates"; candidates: CatalogOption[] };
+type Result = Extract<Outcome, { kind: "result" }>;
+
+export const maxSummaryLength = 1_000;
+
+const clarificationMessages = {
+  metric: "请选择指标口径，可回复编号或名称。",
+  customer: "请选择客户，可回复编号或名称。",
+  region: "请选择区域，可回复编号或名称。",
+  time: "请补充时间范围，月份可用 YYYY-MM。",
+  granularity: "请选择时间粒度，可回复编号或名称。",
+  query: "请核对恢复的查询条件，回复「确认执行」继续。",
+  catalog: "目录找到以下候选项。",
+};
+
+const errorMessages = new Map([
+  ["CANCELLED", "已取消本轮查询。"],
+  ["CLARIFICATION_REQUIRED", "请先确认查询条件。"],
+  ["CUBE_UNAVAILABLE", "问数服务暂时不可用，请重试。"],
+  ["FORBIDDEN", "当前身份无权执行此查询。"],
+  ["INVALID_INPUT", "查询条件无效，请核对输入。"],
+  ["NO_CLARIFICATION", "没有待确认的条件，请明确提出查询。"],
+  ["NO_MATCH", "目录中没有匹配的条目。"],
+  ["NO_REGION_RESULT", "未查到可用于第二步计算的区域。"],
+  ["NO_RESULT", "本轮未获得可验证的查询结果。"],
+  ["PLAN_SCOPE_UNSUPPORTED", "当前两步模板无法在该范围内执行。"],
+  ["TIME_LIMIT", "本轮问数已达到时间上限。"],
+  ["TURN_LIMIT", "本轮已达到查询或纠错上限。"],
+  ["UNKNOWN_METRIC", "目录中没有可查询的该指标。"],
+]);
+
+export function hostError(code: string) {
+  const message = errorMessages.get(code);
+  return message ? { type: "error" as const, code, message }
+    : { type: "error" as const, code: "QUERY_FAILED", message: "问数未能完成，请重试。" };
+}
+
+function scopeOf(state: QueryState) {
+  const { metric, groupBy, customer, region, time, granularity, sort, limit } = state;
+  return {
+    metric, groupBy: [...groupBy], customer, region,
+    time: time && { start: time.start, endExclusive: time.endExclusive }, granularity,
+    sort: sort && { field: sort.field, direction: sort.direction }, limit,
+  };
+}
+
+function stepsOf(result: Result) {
+  return result.steps?.map((step) => {
+    if (step.id === "product_ranking") {
+      return { id: step.id, requestId: step.requestId, dependsOn: step.dependsOn };
+    }
+    const row = step.rows[0];
+    return {
+      id: step.id, requestId: step.requestId,
+      region: { id: row["region.id"], label: row["region.name"] }, value: row[result.metric.id],
+    };
+  });
+}
+
+function resultSummary(result: Result, bufferedText: string) {
+  const { columns, rows, metric, truncated } = result;
+  if (!rows.length) return "没有符合条件的记录。";
+  const suffix = truncated ? "结果已截断。" : "";
+  if (columns.length === 1 && rows.length === 1) {
+    const amount = rows[0][metric.id];
+    if (amount === null) return "当前条件下没有可汇总的金额。";
+    const fact = metric.title + "为 " + amount + " " + metric.unit + "。" + suffix;
+    return bufferedText.length <= maxSummaryLength && bufferedText.trim() === fact ? fact : "查询结果，" + fact;
+  }
+  const fact = "共返回 " + rows.length + " 行，指标为" + metric.title + "（" + metric.unit + "）。" + suffix;
+  return bufferedText.length <= maxSummaryLength && bufferedText.trim() === fact
+    ? fact : metric.title + "（" + metric.unit + "）查询返回 " + rows.length + " 行。" + suffix;
+}
+
+export function publishOutcome(outcome: Outcome, bufferedText = "") {
+  switch (outcome.kind) {
+    case "result": {
+      const columns = outcome.columns.map(({ key, title }) => ({ key, title }));
+      const scope = scopeOf(outcome.state);
+      const { id, title, definition, unit } = outcome.metric;
+      return {
+        type: "result" as const, message: resultSummary(outcome, bufferedText), columns,
+        rows: outcome.rows.map((row) => Object.fromEntries(columns.map(({ key }) => [key, row[key]]))),
+        metric: { id, title, definition, unit }, time: scope.time, scope,
+        requestId: outcome.requestId, catalogVersion: outcome.catalogVersion, timezone: outcome.timezone,
+        regionLabel: outcome.regionLabel, truncated: outcome.truncated, steps: stepsOf(outcome),
+      };
+    }
+    case "candidates":
+    case "clarification": {
+      const field = outcome.kind === "clarification" ? outcome.field : "catalog";
+      const candidates: CatalogOption[] = outcome.kind === "clarification" ? outcome.options : outcome.candidates;
+      if (field === "catalog" && !candidates.length) return hostError("NO_MATCH");
+      return {
+        type: "clarification" as const, field, message: clarificationMessages[field],
+        options: candidates.map(({ id, label, title }) => ({ id, label: label ?? title ?? id })),
+        scope: outcome.kind === "clarification" && outcome.scope ? scopeOf(outcome.scope) : undefined,
+      };
+    }
+    case "cancelled":
+      return hostError("CANCELLED");
+    case "error":
+      return hostError(outcome.code);
+  }
+}
+
+export type HostEvent = ReturnType<typeof publishOutcome>
+  | { type: "progress"; message: string }
+  | { type: "done" };
+
+export type { Outcome };

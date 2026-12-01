@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { publishOutcome } from "../src/adapters/pi/host-events.ts";
+
+const result = {
+  kind: "result", requestId: "58ca13a9-8d70-48ce-9300-2197d47f16b1", catalogVersion: "sales-v1",
+  metric: { id: "gross_revenue", title: "销售总额", definition: "折前销售金额", unit: "元" },
+  timezone: "Asia/Shanghai", regionLabel: "华东",
+  state: { metric: "gross_revenue", groupBy: [], region: "east", time: { start: "2026-10-01", endExclusive: "2026-11-01" }, limit: 5 },
+  columns: [{ key: "gross_revenue", title: "销售总额" }],
+  rows: [{ gross_revenue: "2400.00", internal: "private-data" }], truncated: false,
+  query: { measures: ["raw_private_member"], authorization: "private-credential" },
+};
+
+test("发布工具确认的金额和单位，丢弃模型编造的数值及内部查询", () => {
+  const unverified = "销售总额（万元）为 240000.00。Authorization private-credential";
+  const event = publishOutcome(result, unverified);
+  assert.equal(event.type, "result");
+  assert.match(event.message, /销售总额.*2400\.00\s*元/u);
+  assert.deepEqual(event.columns, [{ key: "gross_revenue", title: "销售总额" }]);
+  assert.deepEqual(event.rows, [{ gross_revenue: "2400.00" }]);
+  assert.deepEqual(event.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+  assert.equal(event.regionLabel, "华东");
+  assert.doesNotMatch(JSON.stringify(event), /240000|万元|internal|private|authorization/i);
+});
+
+test("校验完整摘要，拒绝带额外主张的文本", () => {
+  const verified = "销售总额为 2400.00 元。";
+  assert.equal(publishOutcome(result, verified).message, verified);
+  assert.equal(publishOutcome(result, verified + " 已覆盖全国。 ").message, "查询结果，" + verified);
+});
+
+test("两步结果暴露最低地区及依赖的可对账事实", () => {
+  const event = publishOutcome({ ...result, steps: [
+    { id: "lowest_region", requestId: "first", rows: [{ "region.id": "east", "region.name": "华东", gross_revenue: "500.00" }], query: result.query },
+    { id: "product_ranking", requestId: result.requestId, dependsOn: "lowest_region", rows: result.rows, query: result.query },
+  ] });
+  assert.deepEqual(event.steps, [
+    { id: "lowest_region", requestId: "first", region: { id: "east", label: "华东" }, value: "500.00" },
+    { id: "product_ranking", requestId: result.requestId, dependsOn: "lowest_region" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(event), /private|measures/);
+});
+
+test("发布澄清选项而不复述工具消息中的原始提问", () => {
+  const event = publishOutcome({
+    kind: "clarification", field: "query", message: "原问题带有 private-credential",
+    options: [{ id: "confirm", label: "确认执行", aliases: ["确认"] }],
+  }, "private-credential");
+  assert.equal(event.type, "clarification");
+  assert.equal(event.field, "query");
+  assert.deepEqual(event.options, [{ id: "confirm", label: "确认执行" }]);
+  assert.doesNotMatch(JSON.stringify(event), /private-credential/);
+});
+
+test("发布一个稳定的业务错误代码，过滤工具和模型的详细错误", () => {
+  const event = publishOutcome({ kind: "error", code: "FORBIDDEN", message: "private-credential" }, "private-credential");
+  assert.equal(event.type, "error");
+  assert.equal(event.code, "FORBIDDEN");
+  assert.doesNotMatch(JSON.stringify(event), /private-credential/);
+});
+
+test("用目录名称显示缺少 label 的维度候选", () => {
+  const event = publishOutcome({
+    kind: "candidates", candidates: [{ id: "order_date", title: "下单时间", aliases: ["下单日期"] }],
+  });
+  assert.equal(event.type, "clarification");
+  assert.deepEqual(event.options, [{ id: "order_date", label: "下单时间" }]);
+});

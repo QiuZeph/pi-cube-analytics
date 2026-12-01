@@ -5,11 +5,12 @@ import {
   type QueryPatch, type QueryState, type RepairField, type SalesPlan, type ServerCancellation,
 } from "../domain/query-state.ts";
 import type { AnalyticsData, AnalyticsTable, QueryReceipt, RequestOptions } from "./analytics-data.ts";
+import type { AnalyticsIdentity } from "./access-scope.ts";
 import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate } from "./catalog-search.ts";
 
 type Field = "metric" | "customer" | "region" | "time" | "granularity" | "query";
 type AskField = Exclude<Field, "query">;
-type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[] };
+type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[]; scope?: QueryState };
 type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
 type Cancelled = { kind: "cancelled"; message: string; requestId?: string; serverCancellation?: ServerCancellation };
 type Result = AnalyticsTable & {
@@ -51,6 +52,7 @@ type Turn = {
 type Dependencies = {
   catalog: AnalyticsCatalog;
   accessTags: readonly string[];
+  identity?: AnalyticsIdentity;
   now: () => Date;
   data: AnalyticsData;
   onQuery?: (receipt: QueryReceipt) => void;
@@ -124,13 +126,34 @@ function hasTimedOut(signal?: AbortSignal) {
   return signal?.aborted && signal.reason?.name === "TimeoutError";
 }
 
-export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dependencies) {
-  const authorized = catalog.metrics.filter((metric) => canAccess(metric, accessTags));
+export function createAnalytics({ catalog, accessTags, identity, now, data, onQuery }: Dependencies) {
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
   const regions = catalog.dimensions.find(({ id }) => id === "region")?.values ?? [];
+  const allowedRegions = identity && regions.filter(({ id }) => identity.regions.includes(id)).map(({ id }) => id);
+  const effectiveTags = identity ? accessTags.filter((tag) => identity.accessTags.includes(tag)) : accessTags;
+  const authorized = catalog.metrics.filter((metric) => canAccess(metric, effectiveTags)
+    && (!identity || (allowedRegions?.length && metric.accessTags.includes("sales") && metric.allowedFilters.includes("region"))));
   let state: AnalyticsState = { schemaVersion: 1, catalogVersion: catalog.version };
   let turn: Turn = { text: "", requests: 0, errors: 0, startedAt: performance.now() };
   let executing = false;
+
+  function authorizedRegion(id: string) {
+    return !allowedRegions || allowedRegions.includes(id);
+  }
+
+  function getMetric(id: string) {
+    const metric = findMetric(catalog, id, effectiveTags);
+    if (!authorized.includes(metric)) throw new QueryError("FORBIDDEN", "当前身份无权查询此指标");
+    return metric;
+  }
+
+  function requestOptions(requestId: string, signal: AbortSignal): RequestOptions {
+    return { requestId, signal, ...(allowedRegions ? { allowedRegions } : {}) };
+  }
+
+  function regionLabel(id?: string) {
+    return id ? regions.find((region) => region.id === id)?.label : allowedRegions ? "授权区域" : undefined;
+  }
 
   function beginTurn(text: string) {
     turn = { text, requests: 0, errors: 0, startedAt: performance.now() };
@@ -183,7 +206,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
   function needsMetricClarification() {
     const choices = metricChoices();
     return !state.pending && !turn.cancelled && choices.length > 1
-      && !salesQuestionError(turn) && choices.every((metric) => canAccess(metric, accessTags));
+      && !salesQuestionError(turn) && choices.every((metric) => authorized.includes(metric));
   }
 
   function deferMetricClarification() {
@@ -246,6 +269,37 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     return unsupportedSalesMetric(question);
   }
 
+  function resolveRegion(patch: QueryPatch, base: QueryState | undefined, fromPlan: boolean): string | Clarification | undefined {
+    const question = normalize(turn.originalQuestion ?? turn.text);
+    const removalTarget = /^(?:请|帮我)?\s*(?:去掉|取消|清除)\s*(.+?)\s*(?:的)?(?:筛选|限制|条件)$/u.exec(question)?.[1];
+    const namedRemoval = removalTarget && regions.find((value) => regionNames(value).includes(normalize(removalTarget)));
+    const clearRegion = !fromPlan && !turn.confirmedRegion
+      && (Boolean(namedRemoval) || /^(?:请|帮我)?(?:(?:改查|改成|改为|扩大到|查看|查询|只看|查|看)?(?:全国|全部(?:地区|区域)|所有(?:地区|区域))|(?:去掉|取消|清除)(?:区域|地区)(?:筛选|限制|条件)?)$/u.test(question));
+    if (clearRegion) {
+      if (namedRemoval && namedRemoval.id !== base?.region) {
+        throw new QueryError("INVALID_INPUT", "当前查询没有使用该区域筛选。", "region");
+      }
+      return undefined;
+    }
+    const mentioned = fromPlan || turn.confirmedRegion ? [] : regions.filter((value) => mentionsRegion(question, value));
+    const regionInput = fromPlan ? patch.region : turn.confirmedRegion ?? patch.region;
+    const requested = regionInput ? regions.filter((value) => regionNames(value).includes(normalize(regionInput))) : [];
+    const candidates = mentioned.length ? mentioned : requested;
+    const visible = candidates.filter(({ id }) => authorizedRegion(id));
+    const forbidden = () => new QueryError("FORBIDDEN", "当前身份无权查询该区域", "region");
+    if (requested.some(({ id }) => !authorizedRegion(id)) || (candidates.length && !visible.length)) throw forbidden();
+    if (candidates.length > 1) return clarify("region", visible);
+    if (regionInput && !candidates.length) {
+      throw new QueryError("INVALID_INPUT", "未找到该区域，请使用已开放的区域名称。", "region");
+    }
+    if (regionInput && !fromPlan && !turn.resumed && !turn.confirmedRegion && !mentioned.length) {
+      throw new QueryError("INVALID_INPUT", "请根据用户提供的区域名称确定筛选。", "region");
+    }
+    const region = visible[0]?.id ?? base?.region;
+    if (region && !authorizedRegion(region)) throw forbidden();
+    return region;
+  }
+
   async function prepare(patch: QueryPatch, options: RequestOptions, fromPlan = false): Promise<
     { state: QueryState; metric: Metric } | (Clarification & { resolvedMetric?: string })
   > {
@@ -254,14 +308,14 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     const unsupported = salesQuestionError(turn, fromPlan);
     if (unsupported) throw unsupported;
     const mentioned = metricChoices();
-    if (mentioned.some((metric) => !canAccess(metric, accessTags))) {
+    if (mentioned.some((metric) => !authorized.includes(metric))) {
       throw new QueryError("FORBIDDEN", "当前身份无权查询此指标");
     }
     if (mentioned.length > 1) return clarify("metric", mentioned.map(metricCandidate));
     const requested = patch.metric && normalize(patch.metric);
     const requestedMetrics = requested ? catalog.metrics.filter((metric) => names(metric).includes(requested)) : [];
     if (!turn.confirmedMetric && !mentioned.length && requestedMetrics.length > 1) {
-      const choices = requestedMetrics.filter((metric) => canAccess(metric, accessTags));
+      const choices = requestedMetrics.filter((metric) => authorized.includes(metric));
       if (choices.length !== requestedMetrics.length) throw new QueryError("FORBIDDEN", "当前身份无权查询此口径");
       return clarify("metric", choices.map(metricCandidate));
     }
@@ -270,7 +324,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       if (!authorized.length) throw new QueryError("FORBIDDEN", "当前身份没有可用指标");
       return clarify("metric", authorized.map(metricCandidate));
     }
-    const metric = findMetric(catalog, metricId, accessTags);
+    const metric = getMetric(metricId);
+    const scopedRegion = allowedRegions ? resolveRegion(patch, base, fromPlan) : undefined;
     const clearTimeGroup = patch.granularity === null || (patch.granularity === undefined && patch.groupBy && !patch.groupBy.includes("order_date"));
     const granularity = clearTimeGroup ? undefined : patch.granularity ?? base?.granularity;
     const groupBy = [...new Set(patch.groupBy ?? base?.groupBy ?? [])].filter((id) => !clearTimeGroup || id !== "order_date");
@@ -300,29 +355,8 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     if (regions.length && time && Date.parse(time.endExclusive) - Date.parse(time.start) > maxSalesDays * 86400000) {
       throw new QueryError("INVALID_INPUT", "销售查询的时间范围最多 " + maxSalesDays + " 天。", "time");
     }
-    const question = normalize(turn.originalQuestion ?? turn.text);
-    const removalTarget = /^(?:请|帮我)?\s*(?:去掉|取消|清除)\s*(.+?)\s*(?:的)?(?:筛选|限制|条件)$/u.exec(question)?.[1];
-    const namedRemoval = removalTarget && regions.find((value) => regionNames(value).includes(normalize(removalTarget)));
-    const clearRegion = !fromPlan && !turn.confirmedRegion
-      && (Boolean(namedRemoval) || /^(?:请|帮我)?(?:(?:改查|改成|改为|扩大到|查看|查询|只看|查|看)?(?:全国|全部(?:地区|区域)|所有(?:地区|区域))|(?:去掉|取消|清除)(?:区域|地区)(?:筛选|限制|条件)?)$/u.test(question));
-    if (clearRegion && namedRemoval && namedRemoval.id !== base?.region) {
-      throw new QueryError("INVALID_INPUT", "当前查询没有使用该区域筛选。", "region");
-    }
-    let region = clearRegion ? undefined : base?.region;
-    if (!clearRegion) {
-      const mentioned = fromPlan || turn.confirmedRegion ? [] : regions.filter((value) => mentionsRegion(question, value));
-      const regionInput = fromPlan ? patch.region : turn.confirmedRegion ?? patch.region;
-      const requested = regionInput ? regions.filter((value) => regionNames(value).includes(normalize(regionInput))) : [];
-      const candidates = mentioned.length ? mentioned : requested;
-      if (candidates.length > 1) return { ...clarify("region", candidates), resolvedMetric: metric.id };
-      if (regionInput && !candidates.length) {
-        throw new QueryError("INVALID_INPUT", "未找到该区域，请使用已开放的区域名称。", "region");
-      }
-      if (regionInput && !fromPlan && !turn.resumed && !turn.confirmedRegion && !mentioned.length) {
-        throw new QueryError("INVALID_INPUT", "请根据用户提供的区域名称确定筛选。", "region");
-      }
-      region = candidates[0]?.id ?? region;
-    }
+    const region = allowedRegions ? scopedRegion : resolveRegion(patch, base, fromPlan);
+    if (typeof region === "object") return { ...region, resolvedMetric: metric.id };
     if (region && (!metric.allowedFilters.includes("region") || !regions.some(({ id }) => id === region))) {
       throw new QueryError("INVALID_INPUT", "此指标或目录未开放该区域筛选。", "region");
     }
@@ -392,7 +426,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
     executing = true;
     try {
       querySignal = signalForTurn(signal, active);
-      const options = { requestId, signal: querySignal };
+      const options = requestOptions(requestId, querySignal);
       const checkCustomer = !active.resumed || "customer" in correction;
       if (draft.customer && checkCustomer && !mentionsCustomer(active.text, draft.customer)
           && !mentionsCustomer(active.originalQuestion ?? "", draft.customer)) {
@@ -420,6 +454,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
         const dimensions = groupBy.map((id) => catalog.dimensions.find((dimension) => dimension.id === id)?.title ?? id);
         const clarification: Clarification = {
           kind: "clarification", field: "query", options: [{ id: "confirm", label: "确认执行", aliases: ["确认"] }],
+          scope: queryState,
           message: [
             "请核对从原问题恢复的查询范围，回复「确认执行」继续。",
             "原问题 " + (active.originalQuestion ?? active.text),
@@ -427,7 +462,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
             "时间 " + (time ? time.start + " 至 " + time.endExclusive + " 前" : "全部时间"),
             "分组 " + (dimensions.join("、") || "汇总") + (granularity ? "（" + granularity + "）" : ""),
             "客户 " + (customer ?? "全部"),
-            ...(region ? ["区域 " + (regions.find(({ id }) => id === region)?.label ?? region)] : []),
+            ...(region || allowedRegions ? ["区域 " + (regionLabel(region) ?? region)] : []),
             ...(sort ? ["排序 " + sort.field + " " + sort.direction] : []),
             "最多 " + limit + " 行",
           ].join("\n"),
@@ -447,7 +482,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
         ...table, kind: "result", requestId, catalogVersion: catalog.version, state: queryState,
         metric: { id: metric.id, title: metric.aliases[0], definition: metric.definition, unit: metric.unit },
         timezone: catalog.timezone,
-        regionLabel: regions.find(({ id }) => id === queryState.region)?.label,
+        regionLabel: regionLabel(queryState.region),
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelledResult(error);
@@ -494,17 +529,17 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       const first = await prepare({
         mode: "new", metric: plan.metric, time: plan.time, groupBy: ["region"],
         sort: { field: plan.metric, direction: "asc" }, limit: 1,
-      }, { requestId, signal: deadline }, true);
+      }, requestOptions(requestId, deadline), true);
       if ("kind" in first) throw new QueryError("CLARIFICATION_REQUIRED", "请明确指标和时间后再提出两步查询。");
       deadline.throwIfAborted();
       active.requests++;
-      const firstOptions = { requestId, signal: deadline };
+      const firstOptions = requestOptions(requestId, deadline);
       const lowest = await observeQuery(first.state, firstOptions, () => data.execute(first.state, firstOptions), "lowest_region");
       deadline.throwIfAborted();
       if (turn !== active) return cancelled;
       steps.push({ id: "lowest_region", requestId, state: first.state, rows: lowest.rows, query: lowest.query });
       const region = lowest.rows[0]?.["region.id"];
-      if (typeof region !== "string" || !regions.some(({ id }) => id === region)) {
+      if (typeof region !== "string" || !authorizedRegion(region) || !regions.some(({ id }) => id === region)) {
         throw new QueryError("NO_REGION_RESULT", "第一步没有得到有效区域，商品排名已停止。");
       }
 
@@ -512,10 +547,10 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       const second = await prepare({
         mode: "new", metric: first.state.metric, time: first.state.time, groupBy: ["product"], region,
         sort: { field: first.state.metric, direction: "desc" }, limit: plan.limit,
-      }, { requestId, signal: deadline }, true);
+      }, requestOptions(requestId, deadline), true);
       if ("kind" in second) throw new QueryError("CLARIFICATION_REQUIRED", "商品排名仍缺少必填条件。");
       deadline.throwIfAborted();
-      const secondOptions = { requestId, signal: deadline };
+      const secondOptions = requestOptions(requestId, deadline);
       const table = await observeQuery(second.state, secondOptions, () => data.execute(second.state, secondOptions), "product_ranking");
       deadline.throwIfAborted();
       if (turn !== active) return cancelled;
@@ -525,7 +560,7 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       return {
         ...table, kind: "result", requestId, catalogVersion: catalog.version, state: second.state, steps,
         metric: { id: metric.id, title: metric.aliases[0], definition: metric.definition, unit: metric.unit }, timezone: catalog.timezone,
-        regionLabel: regions.find(({ id }) => id === region)?.label,
+        regionLabel: regionLabel(region),
       };
     } catch (error) {
       if (signal.aborted || turn !== active) return cancelledResult(error);
@@ -550,6 +585,17 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       state = saved?.schemaVersion === 1
         ? { ...structuredClone(saved), catalogVersion: catalog.version, ...(saved.catalogVersion === catalog.version ? {} : { pending: undefined, repair: undefined }) }
         : { schemaVersion: 1, catalogVersion: catalog.version };
+      const pending = state.pending;
+      if (allowedRegions && pending) {
+        const { field, options, scope } = pending.clarification;
+        const region = scope?.region ?? pending.draft?.region;
+        const metric = scope?.metric ?? pending.draft?.metric;
+        if ((region && !regions.some((value) => authorizedRegion(value.id) && regionNames(value).includes(normalize(region))))
+          || (metric && !authorized.some(({ id }) => id === metric))
+          || (field === "region" && options.some(({ id }) => !authorizedRegion(id)))
+          || (field === "metric" && options.some((option) => !authorized.some(({ id }) => id === option.id)))
+          || field === "customer") state.pending = undefined;
+      }
     },
     async search(term: string, kind: "metric" | "dimension" | "customer" | "region", metricId?: string, signal = new AbortController().signal) {
       const text = normalize(term);
@@ -564,10 +610,10 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
       const requestId = randomUUID();
       try {
         if (!metricId) throw new QueryError("INVALID_INPUT", "请先确定指标");
-        const metric = findMetric(catalog, metricId, accessTags);
+        const metric = getMetric(metricId);
         if (kind === "region") {
           if (!metric.allowedFilters.includes("region")) throw new QueryError("FORBIDDEN", "此指标不允许筛选区域");
-          const candidates = regions.filter((value) => regionNames(value).includes(text)).slice(0, 8);
+          const candidates = regions.filter((value) => authorizedRegion(value.id) && regionNames(value).includes(text)).slice(0, 8);
           return { kind: "candidates", ambiguous: candidates.length > 1, candidates };
         }
         if (kind === "customer") {
@@ -575,14 +621,17 @@ export function createAnalytics({ catalog, accessTags, now, data, onQuery }: Dep
           if (state.pending || turn.cancelled || metricChoices().length > 1) {
             return { kind: "error", code: "CLARIFICATION_REQUIRED", message: "先由用户确认查询口径。" };
           }
-          const options = { requestId, signal: signalForTurn(signal, turn) };
+          const options = requestOptions(requestId, signalForTurn(signal, turn));
           const candidates = await observeQuery({ customer: term.trim() }, options, () => data.lookupCustomers(term.trim(), options));
           return signal.aborted ? cancelled : { kind: "candidates", ambiguous: candidates.length > 1, candidates };
         }
         const candidates = catalog.dimensions.filter(({ id, aliases, title }) =>
           (metric.allowedGroupBy.includes(id) || metric.allowedFilters.includes(id))
           && [id, title, ...aliases].some((name) => normalize(name).includes(text)));
-        return { kind: "candidates", ambiguous: candidates.length > 1, candidates: candidates.slice(0, 8) };
+        return { kind: "candidates", ambiguous: candidates.length > 1, candidates: candidates.slice(0, 8).map((dimension) =>
+          allowedRegions && dimension.id === "region" && dimension.values
+            ? { ...dimension, values: dimension.values.filter(({ id }) => authorizedRegion(id)) }
+            : dimension) };
       } catch (error) {
         return signal.aborted ? cancelledResult(error) : asError(error, requestId);
       }

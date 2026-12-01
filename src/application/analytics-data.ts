@@ -1,6 +1,6 @@
 import type { QueryState } from "../domain/query-state.ts";
 
-export type RequestOptions = { requestId: string; signal: AbortSignal };
+export type RequestOptions = { requestId: string; signal: AbortSignal; allowedRegions?: readonly string[] };
 export type QueryReceipt = {
   requestId: string;
   step?: "lowest_region" | "product_ranking";

@@ -16,16 +16,17 @@ export function runPostgres(sql: string, asReader = false) {
   }).trim();
 }
 
-export async function withOrdersLock<T>(run: (pid: number) => Promise<T>) {
+export async function withOrdersLock<T>(run: (pid: number) => Promise<T>, profile: "baseline" | "sales" = "baseline") {
   // The lock makes an actual Cube SELECT wait without changing any data.
   const process = spawn("docker", [...compose, ...admin], { cwd, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   const closed = once(process, "close");
   const lines = createInterface({ input: process.stdout, crlfDelay: Infinity });
   const ready = once(lines, "line");
+  const table = profile === "sales" ? "sales.order_items" : "public.orders";
   try {
     process.stdin.write(
       "BEGIN; SET LOCAL lock_timeout = '2s'; SET LOCAL idle_in_transaction_session_timeout = '25s'; "
-      + "LOCK TABLE public.orders IN ACCESS EXCLUSIVE MODE; SELECT pg_backend_pid();\n",
+      + "LOCK TABLE " + table + " IN ACCESS EXCLUSIVE MODE; SELECT pg_backend_pid();\n",
     );
     const first = await Promise.race([ready, closed, delay(5000, [], { ref: false })]);
     const pid = Number(first[0]);

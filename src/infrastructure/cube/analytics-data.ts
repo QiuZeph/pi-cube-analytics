@@ -30,10 +30,12 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
   const customer = snapshot.dimensions.find(({ id }) => id === "customer");
   const customerId = customer?.filterMember;
   const customerName = customer?.groupMembers.find((member) => member !== customerId);
+  const regionId = snapshot.dimensions.find(({ id }) => id === "region")?.filterMember;
 
   return {
     catalog,
     async lookupCustomers(term, options) {
+      if (options.allowedRegions) throw new QueryError("FORBIDDEN", "当前身份无权查询客户");
       if (!customer) throw new QueryError("INVALID_INPUT", "目录未开放客户维度");
       if (!customerId || !customerName) throw new QueryError("INVALID_INPUT", "目录未配置客户名称成员");
       const rows = await load({
@@ -49,7 +51,14 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
       }));
     },
     async execute(state, options): Promise<AnalyticsTable> {
+      const { allowedRegions } = options;
+      if (allowedRegions && (!allowedRegions.length || !regionId || (state.region && !allowedRegions.includes(state.region)))) {
+        throw new QueryError("FORBIDDEN", "当前身份无权查询该区域");
+      }
       const query = buildQueryPlan(state, snapshot);
+      if (allowedRegions && regionId && !state.region) {
+        (query.filters ??= []).push({ member: regionId, operator: "equals", values: [...allowedRegions] });
+      }
       const metric = snapshot.metrics.find(({ id }) => id === state.metric)!;
       const rows = await load(query, options);
       options.signal.throwIfAborted();

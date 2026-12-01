@@ -1,5 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import salesCatalog from "../../../config/catalog.sales.zh-CN.json" with { type: "json" };
+import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { QueryAborted, QueryError, type ServerCancellation } from "../../domain/query-state.ts";
 
 export type CubeQuery = {
@@ -12,7 +14,19 @@ export type CubeQuery = {
   timezone: string;
 };
 
-export function createLocalCubeClient() {
+function salesClaims(identity: AnalyticsIdentity) {
+  const metrics = salesCatalog.metrics.filter(({ accessTags }) => accessTags.every((tag) => identity.accessTags.includes(tag)));
+  const dimensionIds = new Set(metrics.flatMap(({ allowedGroupBy, allowedFilters }) => [...allowedGroupBy, ...allowedFilters]));
+  const members = [...new Set([
+    ...metrics.map(({ member }) => member),
+    ...salesCatalog.dimensions.filter(({ id }) => dimensionIds.has(id)).flatMap(({ members }) => members.map(({ member }) => member)),
+  ])];
+  const regions = salesCatalog.dimensions.find(({ id }) => id === "region")!.values!
+    .map(({ id }) => id).filter((id) => identity.regions.includes(id));
+  return { scope: "sales", sub: identity.subject, regions, members };
+}
+
+export function createLocalCubeClient(identity?: AnalyticsIdentity) {
   const port = Number(process.env.CUBE_PORT ?? 4000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("CUBE_PORT 必须是有效端口");
@@ -22,6 +36,7 @@ export function createLocalCubeClient() {
     throw new Error("请在 .env 中设置 CUBEJS_API_SECRET");
   }
   const baseUrl = "http://127.0.0.1:" + port + "/cubejs-api/v1";
+  const claims = identity && salesClaims(identity);
 
   async function cancelOnServer(requestId: string, authorization: string): Promise<ServerCancellation> {
     try {
@@ -46,7 +61,7 @@ export function createLocalCubeClient() {
   ): Promise<unknown> {
     const now = Math.floor(Date.now() / 1000);
     const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
-    const payload = Buffer.from(JSON.stringify({ iat: now, exp: now + 300 })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({ iat: now, exp: now + 300, ...(path === "/load" ? claims : {}) })).toString("base64url");
     const unsigned = header + "." + payload;
     const signature = createHmac("sha256", secret!).update(unsigned).digest("base64url");
     const authorization = unsigned + "." + signature;

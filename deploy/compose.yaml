@@ -35,6 +35,8 @@ services:
       - "127.0.0.1:${CUBE_PORT:-4000}:4000"
     volumes:
       - ../cube/model:/cube/conf/model:ro
+      - ../cube/cube.js:/cube/conf/cube.js:ro
+      - ../config/catalog.sales.zh-CN.json:/cube/conf/catalog.sales.zh-CN.json:ro
     depends_on:
       postgres:
         condition: service_healthy
