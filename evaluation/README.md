@@ -1,5 +1,7 @@
 # 销售评测与错误回流
 
+进阶开发使用同一套[十月华东样本答案](./october-east.json)和[独立 PostgreSQL SQL](./october-east.sql)对账。在已经运行的本地样本环境执行 `npm run sales:setup`，然后执行 `npm run verify:sales-baseline`。只读账号查询十月华东键盘的两笔明细，销售总额为 300.00 元，净收入为 285.00 元，华东全部商品净收入为 1536.00 元。结束时间为上海时区 11 月 1 日零点，排除 11 月成交的键盘订单。实际结果、SQL 和样本文件摘要保存在 `.pi-local/sales-baseline.json`。现有 Pi、Cube、权限和排序回归由 `npm run verify:all` 验收。
+
 [独立题库](./sales-cases.json)的每个案例指定测试身份范围、提问顺序以及预期结果、澄清或拒绝。查数由只读 PostgreSQL 查询生成标准结果，比较指标、行和金额，另外验证统计区间、分组和排序。与[提示词示例](../config/sales-exemplars.json)重复的问句会在加载时被拦截。加入新题时还应由人工检查同义改写，避免把训练题带进独立评测。
 
 先启动本地 Cube 和 PostgreSQL 样本环境，并生成销售 Catalog。

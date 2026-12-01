@@ -1,0 +1,20 @@
+{
+  "question": "2026 年 10 月华东区键盘的收入是多少？",
+  "asOf": "2026-11-15T12:00:00+08:00",
+  "timezone": "Asia/Shanghai",
+  "identity": { "subject": "baseline-east", "accessTags": ["sales"], "regions": ["east"] },
+  "start": "2026-10-01",
+  "endExclusive": "2026-11-01",
+  "productId": "p01",
+  "unit": "CNY",
+  "expected": {
+    "role": "analytics_reader",
+    "keyboardGross": "300.00",
+    "keyboardNet": "285.00",
+    "allProductsNet": "1536.00",
+    "keyboardItems": [
+      ["demo-east-01", "demo-east-01-1", "95.00"],
+      ["demo-east-03", "demo-east-03-1", "190.00"]
+    ]
+  }
+}

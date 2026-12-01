@@ -18,6 +18,7 @@
     "catalog:build": "node --env-file=.env scripts/build-catalog.ts",
     "catalog:sales": "node --env-file=.env scripts/build-catalog.ts --sales",
     "sales:setup": "node --env-file=.env scripts/setup-sales.ts",
+    "verify:sales-baseline": "node --env-file=.env scripts/verify-sales-baseline.mjs",
     "verify:stage1": "node --env-file=.env scripts/verify-stage1.ts",
     "verify:stage2": "node --env-file=.env scripts/verify-stage2.mjs",
     "verify:stage3": "node --env-file=.env scripts/verify-stage3.mjs",
