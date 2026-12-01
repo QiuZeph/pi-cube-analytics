@@ -193,7 +193,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     description: "按名称搜索业务指标、维度或筛选项。确认指标后再查维度与筛选项。无匹配时不可编造。",
     parameters: Type.Object({
       term: text,
-      kind: Type.Optional(Type.Union([Type.Literal("metric"), Type.Literal("dimension"), Type.Literal("customer"), Type.Literal("region")])),
+      kind: Type.Optional(Type.Union([Type.Literal("metric"), Type.Literal("dimension"), Type.Literal("customer"), Type.Literal("region"), Type.Literal("product")])),
       metric: Type.Optional(text),
     }, { additionalProperties: false }),
     async execute(_id, { term, kind, metric }, signal) {

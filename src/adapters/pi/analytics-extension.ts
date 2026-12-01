@@ -1,3 +1,4 @@
+import { loadValueLookup } from "../../infrastructure/search/released-values.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +21,7 @@ const salesInstructions = [
   "当前目录是销售演示，以下销售字段约定优先于通用示例。每次只调用一个工具。",
   "销售总额或销售额用 gross_revenue，净收入用 net_revenue；如果只说收入，先用 cube_ask(field=metric) 提交原题的完整草稿，不擅自选指标。",
   "商品、区域、下单时间分别用 product、region、order_date；按月趋势 groupBy=[order_date]，granularity=month，按 order_date 正序。",
-  "筛选指定商品时用已确认的 productId。缺少商品 ID 时请用户补充，勿猜测或直接汇总全部商品。追问改查全部商品时传 productId=null。",
+  "商品名称先用 cube_search(kind=product, metric=已确认指标) 查找；遇到多个候选先请用户选择，再用已确认的 productId。缺少商品 ID 时请用户补充，勿猜测或直接汇总全部商品。追问改查全部商品时传 productId=null。",
   "按区域 ID 排序用 sort={field:region,direction:asc 或 desc}。口径澄清时必须把原问题的排序和行数限制也写进草稿。",
   cliRegionInstructions,
   "上个月使用 time={month:last}。日期区间的 endExclusive 不包含当天。按销售额排名使用对应指标倒序和用户给的 limit。",
@@ -39,6 +40,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const client = createLocalCubeClient();
   const snapshot = await readVerifiedCatalog(snapshotPath, config, await client.meta());
   const data = createCubeAnalytics(snapshot, options.identity ? createLocalCubeClient(options.identity).load : client.load);
+  const lookupValues = sales ? await loadValueLookup(snapshot.version) : undefined;
   const accessTags = options.identity?.accessTags ?? ["sales"];
   const tracePath = resolve(options.tracePath ?? process.env.ANALYTICS_TRACE_PATH ?? resolve(localDirectory, "sales/traces.jsonl"));
   const traceRelativePath = relative(localDirectory, tracePath);
@@ -48,7 +50,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const tracing = sales ? installSalesTracing(pi, data.catalog.version, tracePath) : undefined;
   const now = () => fixedNow ?? new Date();
   const mcp = sales ? createPiMcpClient(() => createAnalytics({
-    catalog: data.catalog, data, accessTags, identity: options.identity, now,
+    catalog: data.catalog, data, accessTags, identity: options.identity, now, lookupValues,
   })) : undefined;
   if (mcp) pi.on("session_shutdown", () => mcp.close());
   const analytics = createAnalytics({

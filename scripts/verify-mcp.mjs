@@ -115,8 +115,19 @@ try {
       const rejected = await ask("只查" + opposite + "销售额");
       assert.equal(rejected.some(({ type }) => type === "result"), false);
       assert.equal(rejected.find(({ type }) => type === "error")?.code, "FORBIDDEN", JSON.stringify(rejected));
-      const keyboardQuestion = "查 2026 年 10 月华东商品 p01 的净收入";
+      const keyboardQuestion = process.env.CATALOG_ELASTICSEARCH_URL && !live
+        ? "查 2026 年 10 月华东键的净收入" : "查 2026 年 10 月华东商品 p01 的净收入";
       const keyboardInput = { metric: "net_revenue", time: input.time, region: "east", productId: "p01" };
+      if (process.env.CATALOG_ELASTICSEARCH_URL) {
+        const product = await call("cube_dimensions", { kind: "product", term: "键", metric: keyboardInput.metric });
+        assert.deepEqual(product.candidates.map(({ id }) => id), ["p01"]);
+        keyboardInput.productId = product.candidates[0].id;
+        const regions = await call("cube_dimensions", { kind: "region", term: "华", metric: keyboardInput.metric });
+        assert.deepEqual(regions.candidates.map(({ id }) => id), [region]);
+        const missing = await call("cube_dimensions", { kind: "product", term: "没有这个商品", metric: keyboardInput.metric });
+        assert.deepEqual(missing.candidates, []);
+        console.log("Elasticsearch:", region, "部分商品名解析为", keyboardInput.productId, "区域候选已隔离");
+      }
       const mcpKeyboard = await call("cube_query", keyboardInput);
       const piKeyboardEvents = await ask(keyboardQuestion);
       const productChecks = [];

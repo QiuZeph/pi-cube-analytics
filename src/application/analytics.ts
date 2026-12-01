@@ -14,7 +14,7 @@ type Clarification = { kind: "clarification"; field: Field; message: string; opt
 type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
 type Cancelled = { kind: "cancelled"; message: string; requestId?: string; serverCancellation?: ServerCancellation };
 export type CatalogLookup = (
-  term: string, kind: "metric" | "dimension" | "region", metricId: string | undefined, signal: AbortSignal,
+  term: string, kind: "metric" | "dimension" | "region" | "product", metricId: string | undefined, signal: AbortSignal,
 ) => Promise<{
   kind: "candidates";
   ambiguous: boolean;
@@ -64,6 +64,7 @@ type Dependencies = {
   now: () => Date;
   data: AnalyticsData;
   lookupCatalog?: CatalogLookup;
+  lookupValues?: (kind: "product" | "region", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => Promise<Candidate[]>;
   onQuery?: (receipt: QueryReceipt) => void;
 };
 
@@ -135,7 +136,7 @@ function hasTimedOut(signal?: AbortSignal) {
   return signal?.aborted && signal.reason?.name === "TimeoutError";
 }
 
-export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, onQuery }: Dependencies) {
+export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, lookupValues, onQuery }: Dependencies) {
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
   const regions = catalog.dimensions.find(({ id }) => id === "region")?.values ?? [];
   const allowedRegions = identity && regions.filter(({ id }) => identity.regions.includes(id)).map(({ id }) => id);
@@ -622,7 +623,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       }
     },
     async search(
-      term: string, kind: "metric" | "dimension" | "customer" | "region", metricId?: string, signal = new AbortController().signal,
+      term: string, kind: "metric" | "dimension" | "customer" | "region" | "product", metricId?: string, signal = new AbortController().signal,
     ): ReturnType<CatalogLookup> {
       if (signal.aborted) return cancelled;
       const text = normalize(term);
@@ -648,6 +649,12 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         if (!metricId) throw new QueryError("INVALID_INPUT", "请先确定指标");
         const metric = getMetric(metricId);
         if (lookupCatalog && kind !== "customer") return await lookupCatalog(term, kind, metric.id, signal);
+        if ((kind === "product" || kind === "region") && lookupValues) {
+          if (!metric.allowedFilters.includes(kind)) throw new QueryError("FORBIDDEN", "此指标不允许筛选该维度");
+          const candidates = await lookupValues(kind, term, kind === "region" ? allowedRegions : undefined, signal);
+          return signal.aborted ? cancelled : { kind: "candidates", ambiguous: candidates.length > 1, candidates };
+        }
+        if (kind === "product") throw new QueryError("CUBE_UNAVAILABLE", "商品名称检索暂不可用，请提供商品 ID");
         if (kind === "region") {
           if (!metric.allowedFilters.includes("region")) throw new QueryError("FORBIDDEN", "此指标不允许筛选区域");
           const candidates = regions.filter((value) => authorizedRegion(value.id) && regionNames(value).includes(text)).slice(0, 8);

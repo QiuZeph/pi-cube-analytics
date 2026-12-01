@@ -6,6 +6,7 @@ import { buildCatalog, writeCatalogSnapshot } from "../src/infrastructure/cube/c
 import { createLocalCubeClient } from "../src/infrastructure/cube/client.ts";
 import { openReleaseStore } from "../src/infrastructure/release/mysql.ts";
 import { makeReleaseSnapshot } from "../src/infrastructure/release/snapshot.ts";
+import { buildValuesIndex, connectElasticsearch } from "../src/infrastructure/search/elasticsearch.ts";
 
 function requireEnv(name: string) {
   const value = process.env[name]?.trim();
@@ -27,8 +28,8 @@ function salesProducts(): { id: string; label: string }[] {
 
 async function manageRelease(args: string[]) {
   const [action, id, ...extra] = args;
-  if (extra.length || (action === "active" ? id : !["stage", "status", "publish", "rollback"].includes(action) || !id)) {
-    throw new Error("用法：catalog:sales -- --release stage|status|publish|rollback <ID>，或 --release active");
+  if (extra.length || (action === "active" ? id : !["stage", "status", "index-values", "publish", "rollback"].includes(action) || !id)) {
+    throw new Error("用法：catalog:sales -- --release stage|status|index-values|publish|rollback <ID>，或 --release active");
   }
   const store = openReleaseStore(requireEnv("CATALOG_MYSQL_URL"));
   try {
@@ -39,6 +40,12 @@ async function manageRelease(args: string[]) {
         const catalog = buildCatalog(config, await createLocalCubeClient().meta());
         const snapshot = makeReleaseSnapshot(catalog, requireEnv("CUBE_MODEL_VERSION"), salesProducts());
         await store.stage(id, snapshot);
+        break;
+      }
+      case "index-values": {
+        const client = connectElasticsearch(requireEnv("CATALOG_ELASTICSEARCH_URL"), process.env.CATALOG_ELASTICSEARCH_API_KEY);
+        await store.buildIndex(id, "elasticsearch", (snapshot, releaseId, attempt) =>
+          buildValuesIndex(client, snapshot.values, releaseId, attempt));
         break;
       }
       case "publish":

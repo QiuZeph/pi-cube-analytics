@@ -44,8 +44,8 @@ export function createSalesMcp(createApp: () => Analytics, { requestSignal, loca
   }, async ({ term }, { signal }) => reply(await createApp().search(term, "metric", undefined, signalFor(signal))));
 
   server.registerTool("cube_dimensions", {
-    description: "列出指定指标的维度。可按名称或别名搜索维度，或按名称查找授权区域。",
-    inputSchema: z.strictObject({ metric: text, term: text.optional(), kind: z.enum(["dimension", "region"]).optional() }),
+    description: "列出指定指标的维度。可按名称或别名搜索维度，或按名称查找商品和授权区域。",
+    inputSchema: z.strictObject({ metric: text, term: text.optional(), kind: z.enum(["dimension", "region", "product"]).optional() }),
     annotations: readOnly,
   }, async ({ metric, term = "", kind = "dimension" }, { signal }) =>
     reply(await createApp().search(term, kind, metric, signalFor(signal))));

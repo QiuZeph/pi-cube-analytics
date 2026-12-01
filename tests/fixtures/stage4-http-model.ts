@@ -11,6 +11,19 @@ export default function stage4HttpModel(pi: ExtensionAPI) {
     const question = typeof user?.content === "string" ? user.content
       : user?.content.find((entry) => entry.type === "text")?.text;
     const month = question === "查询 2001 年 1 月销售额" ? "2001-01" : "2026-10";
+    if (question === "查 2026 年 10 月华东键的净收入") {
+      const last = messages.at(-1);
+      if (last?.role !== "toolResult" || last.toolName !== "cube_search") {
+        return fauxAssistantMessage([fauxToolCall("cube_search", { kind: "product", metric: "net_revenue", term: "键" })],
+          { stopReason: "toolUse" });
+      }
+      const content = last.content.find(entry => entry.type === "text");
+      const result = JSON.parse(content?.text ?? "{}");
+      if (result.candidates?.length !== 1) throw new Error("验收需要唯一商品候选");
+      return fauxAssistantMessage([fauxToolCall("cube_query", {
+        mode: "new", metric: "net_revenue", region: "east", productId: result.candidates[0].id, time: { month },
+      })], { stopReason: "toolUse" });
+    }
     if (question === "按区域列出 2026 年 10 月的收入") {
       return fauxAssistantMessage([fauxToolCall("cube_ask", { mode: "new", field: "metric", groupBy: ["region"], time: { month } })],
         { stopReason: "toolUse" });

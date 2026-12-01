@@ -1,5 +1,18 @@
 # 销售评测与错误回流
 
+## 目录发布与商品检索联调
+
+启动 `deploy/compose.mysql.yaml` 和 `deploy/compose.elasticsearch.yaml` 中的本机服务。设置 `CATALOG_MYSQL_PASSWORD`、指向目录数据库的 `CATALOG_MYSQL_URL`、标识当前 Cube 模型的 `CUBE_MODEL_VERSION`，以及 `CATALOG_ELASTICSEARCH_URL=http://127.0.0.1:19200`。
+
+```powershell
+npm run catalog:sales -- --release stage october-example
+npm run catalog:sales -- --release index-values october-example
+$env:CATALOG_SEARCH_PREVIEW_RELEASE = "october-example"
+npm run verify:mcp
+```
+
+预览适合本地联调，服务启动时会校验索引对应的目录版本。常规运行使用 MySQL 当前生效的目录版本。正式发布要求 Elasticsearch 和 Milvus 两种索引均已就绪。切换目录后重启消费者加载新版本。
+
 进阶开发使用同一套[十月华东样本答案](./october-east.json)和[独立 PostgreSQL SQL](./october-east.sql)对账。在已经运行的本地样本环境执行 `npm run sales:setup`，然后执行 `npm run verify:sales-baseline`。只读账号查询十月华东键盘的两笔明细，销售总额为 300.00 元，净收入为 285.00 元，华东全部商品净收入为 1536.00 元。结束时间为上海时区 11 月 1 日零点，排除 11 月成交的键盘订单。实际结果、SQL 和样本文件摘要保存在 `.pi-local/sales-baseline.json`。现有 Pi、Cube、权限和排序回归由 `npm run verify:all` 验收。
 
 [独立题库](./sales-cases.json)的每个案例指定测试身份范围、提问顺序以及预期结果、澄清或拒绝。查数由只读 PostgreSQL 查询生成标准结果，比较指标、行和金额，另外验证统计区间、分组和排序。与[提示词示例](../config/sales-exemplars.json)重复的问句会在加载时被拦截。加入新题时还应由人工检查同义改写，避免把训练题带进独立评测。
