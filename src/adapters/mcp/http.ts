@@ -80,7 +80,7 @@ export function createMcpHttpServer({ auth, createApp }: Options) {
     const onClose = () => { if (!response.writableEnded) disconnect.abort(); };
     response.once("close", onClose);
     if (response.destroyed) disconnect.abort();
-    const mcp = createSalesMcp(() => createApp(identity), disconnect.signal);
+    const mcp = createSalesMcp(() => createApp(identity), { requestSignal: disconnect.signal });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     try {
       await mcp.connect(transport);

@@ -197,7 +197,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     async execute(_id, { term, kind, metric }, signal) {
       const result = await analytics.search(term, kind ?? "metric", metric, signal);
       return {
-        content: [{ type: "text", text: result.message ?? JSON.stringify(result) }],
+        content: [{ type: "text", text: result.kind === "candidates" ? JSON.stringify(result) : result.message }],
         details: result,
         ...(result.kind === "error" && (sales ? isTerminalError(result.code) : result.code === "FORBIDDEN")
           ? { terminate: true, isError: true } : {}),

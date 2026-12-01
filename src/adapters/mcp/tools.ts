@@ -30,7 +30,9 @@ function reply(result: { kind: string }): CallToolResult {
   };
 }
 
-export function createSalesMcp(createApp: () => Analytics, requestSignal?: AbortSignal) {
+type Options = { requestSignal?: AbortSignal; localPiClient?: boolean };
+
+export function createSalesMcp(createApp: () => Analytics, { requestSignal, localPiClient = false }: Options = {}) {
   const server = new McpServer({ name: "pi-cube-analytics", version: "1.0.0" });
   const signalFor = (signal: AbortSignal) => requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
 
@@ -51,10 +53,12 @@ export function createSalesMcp(createApp: () => Analytics, requestSignal?: Abort
     description: "执行一条完整的销售查询。time.endExclusive 不包含结束日，金额以字符串返回。",
     inputSchema: queryInput,
     annotations: readOnly,
-  }, async (input, { signal }) => {
+  }, async (input, { signal, _meta }) => {
     const app = createApp();
-    const result = await app.query({ mode: "new", ...input }, signalFor(signal));
-    if (result.kind !== "result") return reply(result);
+    // Only the in-process Pi adapter may carry its trace ID to Cube.
+    const traceId = localPiClient ? z.uuid().safeParse(_meta?.["analytics/requestId"]).data : undefined;
+    const result = await app.queryStructured(input, signalFor(signal), traceId);
+    if (result.kind !== "result" || localPiClient) return reply(result);
     const { query: _query, ...businessResult } = result;
     return reply(businessResult);
   });

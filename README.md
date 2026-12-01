@@ -12,13 +12,13 @@
 
 项目启动器为 Pi 指定自己的配置目录 `.pi-local/` 和问数提示词。发布包依赖固定在 Pi 1.7.0，同版本的官方源码用于读代码和调试。
 
-本地四阶段验收可以一次运行：
+可用一条命令执行四阶段验收和 MCP 对账。
 
 ~~~powershell
 npm run verify:all
 ~~~
 
-这会依次执行 TypeScript 检查、自动化测试，以及阶段 1 到阶段 4 的真实 Cube/PostgreSQL 本地验收；需要先启动 Docker 服务并配置 `.env`。验收遇到失败会立即停止。真实模型联调需要额外调用 DeepSeek 并产生 API 用量，只有显式添加 `-- --live` 才运行：
+先启动 Docker 服务并配置 `.env`。此命令依次执行 TypeScript 检查、自动化测试、阶段 1 到阶段 4 验收和 MCP 对账。遇到失败会停止。真实模型联调用下面的命令，会产生 DeepSeek API 用量。
 
 ~~~powershell
 npm run verify:all -- --live
@@ -208,7 +208,9 @@ ANALYTICS_MCP_LOCAL_USERS='[{"subject":"bi-demo","regions":["east"],"accessTags"
 
 查询结果在 `structuredContent` 中，`kind: "result"` 包含 `columns`、`rows`、`metric`、`truncated` 和 `requestId`。金额采用字符串保留精度。若指标有歧义，返回 `kind: "clarification"` 及候选，调用方选定后重新提交完整查询。被拒绝的查询返回 `kind: "error"` 及业务错误码。
 
-运行 `npm run verify:mcp`，用官方 SDK 测试客户端对华东、华南身份分别查数，并与独立 PostgreSQL SQL 对账。该命令也包含在 `npm run verify:all` 中。
+销售问数的终端、HTTP 和 RPC 入口使用 Pi 进程内的 MCP 客户端调用这套工具。Pi 会在自己的会话里保留澄清和追问条件，在条件完整后把查询交给 MCP。两步查询仍由 Pi 依次提交。外部系统通过独立的 HTTP 入口调用同一套工具。基线订单练习使用自己的 Catalog 和查询入口。
+
+运行 `npm run verify:mcp`，对华东、华南身份分别通过 MCP 和 Pi 查数，与独立 PostgreSQL SQL 对账，并验证追问及区域隔离。该命令也包含在 `npm run verify:all` 中。
 
 ## 本地版本
 

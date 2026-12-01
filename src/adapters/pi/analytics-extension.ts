@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import examples from "../../../config/sales-exemplars.json" with { type: "json" };
 import { registerAnalyticsTools } from "./analytics-tools.ts";
 import { installSalesTracing } from "./sales-tracing.ts";
+import { createPiMcpClient } from "./mcp-client.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { createAnalytics } from "../../application/analytics.ts";
 import { canAccess, mentionedMetrics, metricCandidate } from "../../application/catalog-search.ts";
@@ -44,8 +45,14 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     throw new Error("销售追踪文件必须位于项目的 .pi-local 目录内。");
   }
   const tracing = sales ? installSalesTracing(pi, data.catalog.version, tracePath) : undefined;
+  const now = () => fixedNow ?? new Date();
+  const mcp = sales ? createPiMcpClient(() => createAnalytics({
+    catalog: data.catalog, data, accessTags, identity: options.identity, now,
+  })) : undefined;
+  if (mcp) pi.on("session_shutdown", () => mcp.close());
   const analytics = createAnalytics({
-    catalog: data.catalog, data, accessTags, identity: options.identity, now: () => fixedNow ?? new Date(), onQuery: tracing?.recordQuery,
+    catalog: data.catalog, data: mcp ? { ...data, execute: mcp.execute } : data,
+    accessTags, identity: options.identity, now, lookupCatalog: mcp?.search, onQuery: tracing?.recordQuery,
   });
   registerAnalyticsTools(pi, analytics, sales);
   if (tracing) {

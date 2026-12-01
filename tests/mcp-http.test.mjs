@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -73,8 +73,12 @@ test("MCP discovers read-only tools, restricts dimensions and returns structured
   assert.equal((await call(unlicensed, "cube_dimensions", { metric: input.metric })).structuredContent.code, "FORBIDDEN");
 
   for (const [client, id] of [[east, "east"], [south, "south"]]) {
-    const result = await call(client, "cube_query", input);
+    const suppliedId = randomUUID();
+    const result = await client.callTool({
+      name: "cube_query", arguments: { ...input, region: id }, _meta: { "analytics/requestId": suppliedId },
+    });
     assert.equal(result.structuredContent.kind, "result", JSON.stringify(result));
+    assert.notEqual(result.structuredContent.requestId, suppliedId);
     assert.equal(result.structuredContent.rows[0]["region.id"], id);
     assert.equal(result.structuredContent.rows[0].gross_revenue, "12.34");
     assert.equal(result.structuredContent.metric.unit, "CNY");

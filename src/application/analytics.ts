@@ -13,6 +13,13 @@ type AskField = Exclude<Field, "query">;
 type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[]; scope?: QueryState };
 type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
 type Cancelled = { kind: "cancelled"; message: string; requestId?: string; serverCancellation?: ServerCancellation };
+export type CatalogLookup = (
+  term: string, kind: "metric" | "dimension" | "region", metricId: string | undefined, signal: AbortSignal,
+) => Promise<{
+  kind: "candidates";
+  ambiguous: boolean;
+  candidates: (Candidate | AnalyticsCatalog["dimensions"][number])[];
+} | ErrorResult | Cancelled>;
 type Result = AnalyticsTable & {
   kind: "result";
   requestId: string;
@@ -55,6 +62,7 @@ type Dependencies = {
   identity?: AnalyticsIdentity;
   now: () => Date;
   data: AnalyticsData;
+  lookupCatalog?: CatalogLookup;
   onQuery?: (receipt: QueryReceipt) => void;
 };
 
@@ -126,7 +134,7 @@ function hasTimedOut(signal?: AbortSignal) {
   return signal?.aborted && signal.reason?.name === "TimeoutError";
 }
 
-export function createAnalytics({ catalog, accessTags, identity, now, data, onQuery }: Dependencies) {
+export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, onQuery }: Dependencies) {
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
   const regions = catalog.dimensions.find(({ id }) => id === "region")?.values ?? [];
   const allowedRegions = identity && regions.filter(({ id }) => identity.regions.includes(id)).map(({ id }) => id);
@@ -269,7 +277,9 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
     return unsupportedSalesMetric(question);
   }
 
-  function resolveRegion(patch: QueryPatch, base: QueryState | undefined, fromPlan: boolean): string | Clarification | undefined {
+  function resolveRegion(
+    patch: QueryPatch, base: QueryState | undefined, fromPlan: boolean, structured: boolean,
+  ): string | Clarification | undefined {
     const question = normalize(turn.originalQuestion ?? turn.text);
     const removalTarget = /^(?:请|帮我)?\s*(?:去掉|取消|清除)\s*(.+?)\s*(?:的)?(?:筛选|限制|条件)$/u.exec(question)?.[1];
     const namedRemoval = removalTarget && regions.find((value) => regionNames(value).includes(normalize(removalTarget)));
@@ -292,7 +302,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
     if (regionInput && !candidates.length) {
       throw new QueryError("INVALID_INPUT", "未找到该区域，请使用已开放的区域名称。", "region");
     }
-    if (regionInput && !fromPlan && !turn.resumed && !turn.confirmedRegion && !mentioned.length) {
+    if (regionInput && !structured && !fromPlan && !turn.resumed && !turn.confirmedRegion && !mentioned.length) {
       throw new QueryError("INVALID_INPUT", "请根据用户提供的区域名称确定筛选。", "region");
     }
     const region = visible[0]?.id ?? base?.region;
@@ -300,7 +310,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
     return region;
   }
 
-  async function prepare(patch: QueryPatch, options: RequestOptions, fromPlan = false): Promise<
+  async function prepare(patch: QueryPatch, options: RequestOptions, fromPlan = false, structured = false): Promise<
     { state: QueryState; metric: Metric } | (Clarification & { resolvedMetric?: string })
   > {
     const base = patch.mode === "followup" ? state.last : undefined;
@@ -325,7 +335,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
       return clarify("metric", authorized.map(metricCandidate));
     }
     const metric = getMetric(metricId);
-    const scopedRegion = allowedRegions ? resolveRegion(patch, base, fromPlan) : undefined;
+    const scopedRegion = allowedRegions ? resolveRegion(patch, base, fromPlan, structured) : undefined;
     const clearTimeGroup = patch.granularity === null || (patch.granularity === undefined && patch.groupBy && !patch.groupBy.includes("order_date"));
     const granularity = clearTimeGroup ? undefined : patch.granularity ?? base?.granularity;
     const groupBy = [...new Set(patch.groupBy ?? base?.groupBy ?? [])].filter((id) => !clearTimeGroup || id !== "order_date");
@@ -355,7 +365,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
     if (regions.length && time && Date.parse(time.endExclusive) - Date.parse(time.start) > maxSalesDays * 86400000) {
       throw new QueryError("INVALID_INPUT", "销售查询的时间范围最多 " + maxSalesDays + " 天。", "time");
     }
-    const region = allowedRegions ? scopedRegion : resolveRegion(patch, base, fromPlan);
+    const region = allowedRegions ? scopedRegion : resolveRegion(patch, base, fromPlan, structured);
     if (typeof region === "object") return { ...region, resolvedMetric: metric.id };
     if (region && (!metric.allowedFilters.includes("region") || !regions.some(({ id }) => id === region))) {
       throw new QueryError("INVALID_INPUT", "此指标或目录未开放该区域筛选。", "region");
@@ -388,7 +398,10 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
     return { metric, state: { metric: metric.id, groupBy, customer: customerId, ...(region ? { region } : {}), time, granularity, sort, limit } };
   }
 
-  async function run(patch: QueryPatch, signal = new AbortController().signal, askField?: AskField):
+  async function run(
+    patch: QueryPatch, signal = new AbortController().signal,
+    { askField, requestId = randomUUID(), structured = false }: { askField?: AskField; requestId?: string; structured?: boolean } = {},
+  ):
     Promise<Result | ErrorResult | Cancelled | Clarification> {
     const active = turn;
     if (signal.aborted || active.cancelled) return cancelled;
@@ -418,7 +431,6 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
     const draft: QueryPatch = active.resumed
       ? { ...active.resumed, ...correction }
       : { ...patch, ...(active.explicitNew ? { mode: "new" } : {}), ...(active.confirmedMetric ? { metric: active.confirmedMetric } : {}) };
-    const requestId = randomUUID();
     const draftKey = regions.length ? requestKey(draft) : undefined;
     const repeated = rejectRepeatedRequest(active, draftKey);
     if (repeated) return repeated;
@@ -432,7 +444,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
           && !mentionsCustomer(active.originalQuestion ?? "", draft.customer)) {
         throw new QueryError("INVALID_INPUT", "请使用用户实际提供的客户名称或编号。同名客户需由用户选择。", "customer");
       }
-      const prepared = await prepare(draft, options);
+      const prepared = await prepare(draft, options, false, structured);
       if (signal.aborted || turn !== active) return cancelled;
       querySignal.throwIfAborted();
       if ("kind" in prepared) {
@@ -597,11 +609,23 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
           || field === "customer") state.pending = undefined;
       }
     },
-    async search(term: string, kind: "metric" | "dimension" | "customer" | "region", metricId?: string, signal = new AbortController().signal) {
+    async search(
+      term: string, kind: "metric" | "dimension" | "customer" | "region", metricId?: string, signal = new AbortController().signal,
+    ): ReturnType<CatalogLookup> {
+      if (signal.aborted) return cancelled;
       const text = normalize(term);
       const unsupported = salesQuestionError(turn) ?? (kind === "metric" ? unsupportedSalesMetric(text) : undefined);
       if (unsupported) return { kind: "error", code: unsupported.code, message: unsupported.message };
       if (kind === "metric") {
+        if (lookupCatalog) {
+          const active = turn;
+          const result = await lookupCatalog(term, kind, undefined, signal);
+          if (turn !== active || active.cancelled || signal.aborted) return cancelled;
+          if (result.kind === "candidates" && result.ambiguous && !active.searchChoices) {
+            active.searchChoices = authorized.filter(({ id }) => result.candidates.some((candidate) => candidate.id === id));
+          }
+          return result;
+        }
         const exact = authorized.filter((metric) => names(metric).includes(text));
         const metrics = exact.length ? exact : authorized.filter((metric) => names(metric).some((name) => name.includes(text)));
         if (metrics.length > 1 && !turn.searchChoices) turn.searchChoices = metrics;
@@ -611,6 +635,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
       try {
         if (!metricId) throw new QueryError("INVALID_INPUT", "请先确定指标");
         const metric = getMetric(metricId);
+        if (lookupCatalog && kind !== "customer") return await lookupCatalog(term, kind, metric.id, signal);
         if (kind === "region") {
           if (!metric.allowedFilters.includes("region")) throw new QueryError("FORBIDDEN", "此指标不允许筛选区域");
           const candidates = regions.filter((value) => authorizedRegion(value.id) && regionNames(value).includes(text)).slice(0, 8);
@@ -636,8 +661,10 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, onQu
         return signal.aborted ? cancelledResult(error) : asError(error, requestId);
       }
     },
-    ask: (patch: QueryPatch, field: AskField, signal?: AbortSignal) => run(patch, signal, field),
+    ask: (patch: QueryPatch, field: AskField, signal?: AbortSignal) => run(patch, signal, { askField: field }),
     query: (patch: QueryPatch, signal?: AbortSignal) => run(patch, signal),
+    queryStructured: (input: Omit<QueryPatch, "mode" | "customer">, signal: AbortSignal, requestId?: string) =>
+      run({ ...input, mode: "new" }, signal, { requestId, structured: true }),
     runPlan,
   };
 }

@@ -87,6 +87,16 @@ try {
   await withOrdersLock(async (lockPid) => {
     const disconnect = new AbortController();
     const question = "查询 2001 年 1 月销售额";
+    const cancellationRequests = new Map();
+    const fetchOriginal = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const response = await fetchOriginal(url, init);
+      if (typeof url === "string" && init?.method === "DELETE") {
+        const match = /^\/cubejs-api\/v1\/running-query\/([a-f\d-]+)$/u.exec(new URL(url).pathname);
+        if (match) cancellationRequests.set(match[1], { status: response.status });
+      }
+      return response;
+    };
     try {
       const response = await send(users[0], "/api/sessions/" + sessions[0] + "/ask", question,
         AbortSignal.any([disconnect.signal, AbortSignal.timeout(15000)]));
@@ -100,9 +110,13 @@ try {
         .map((line) => JSON.parse(line)).find((record) => record.question === question));
       assert.equal(trace?.queryCount, 1);
       assert.equal(trace.queries[0].status, "cancelled", "SSE 客户端断开应取消在途 Cube 请求");
-      report.push({ question, cancellation: { traceId: trace.traceId, requestId: trace.queries[0].requestId, status: "cancelled" } });
+      const [{ requestId }] = trace.queries;
+      const cancellation = await until(() => cancellationRequests.get(requestId));
+      assert.equal(cancellation?.status, 200, "Cube 应收到与 Pi 追踪请求号一致的撤销请求");
+      report.push({ question, cancellation: { traceId: trace.traceId, requestId, status: "cancelled", cubeHttpStatus: cancellation.status } });
     } finally {
       disconnect.abort();
+      globalThis.fetch = fetchOriginal;
     }
   }, "sales");
   for (const [index] of users.entries()) {
