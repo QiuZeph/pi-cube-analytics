@@ -51,6 +51,7 @@ type Turn = {
   verifyScope?: boolean;
   repairField?: RepairField;
   searchChoices?: Metric[];
+  examplePreview?: string;
   explicitNew?: boolean;
   canReplaceDraft?: boolean;
   cancelled?: boolean;
@@ -115,7 +116,7 @@ function mentionsRegion(question: string, value: DimensionValue) {
   return regionNames(value).some((name) => /^[a-z0-9_-]+$/u.test(name) ? words.includes(name) : question.includes(name));
 }
 
-function requestKey(request: QueryPatch | SalesPlan) {
+function requestKey(request: QueryPatch | SalesPlan | QueryState) {
   return JSON.stringify(request, (_key, value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
     return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)));
@@ -480,7 +481,10 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
 
   async function run(
     patch: QueryPatch, signal = new AbortController().signal,
-    { askField, requestId = randomUUID(), structured = false }: { askField?: AskField; requestId?: string; structured?: boolean } = {},
+    { askField, requestId = randomUUID(), structured = false, onValidated }: {
+      askField?: AskField; requestId?: string; structured?: boolean;
+      onValidated?: (state: QueryState, question: string) => Promise<boolean>;
+    } = {},
   ):
     Promise<Result | ErrorResult | Cancelled | Clarification> {
     const active = turn;
@@ -567,7 +571,16 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         active.requests++;
         return clarification;
       }
+      if (active.examplePreview && active.examplePreview !== requestKey(queryState)) {
+        throw new QueryError("INVALID_INPUT", "请按已校验的查询范围执行。");
+      }
+      if (onValidated && !active.examplePreview && await onValidated(queryState, active.originalQuestion ?? active.text)) {
+        querySignal.throwIfAborted();
+        active.examplePreview = requestKey(queryState);
+        return { kind: "error", code: "QUERY_PREVIEW", message: "查询条件已通过校验。参考随后的示例，使用同一组条件再次调用 cube_query 执行。" };
+      }
       active.requests++;
+      querySignal.throwIfAborted();
       const table = await observeQuery(queryState, options, () => data.execute(queryState, options));
       if (signal.aborted || turn !== active) return cancelled;
       querySignal.throwIfAborted();
@@ -779,7 +792,8 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       }
     },
     ask: (patch: QueryPatch, field: AskField, signal?: AbortSignal) => run(patch, signal, { askField: field }),
-    query: (patch: QueryPatch, signal?: AbortSignal) => run(patch, signal),
+    query: (patch: QueryPatch, signal?: AbortSignal, onValidated?: (state: QueryState, question: string) => Promise<boolean>) =>
+      run(patch, signal, { onValidated }),
     queryStructured: (input: Omit<QueryPatch, "mode" | "customer">, signal: AbortSignal, requestId?: string) =>
       run({ ...input, mode: "new" }, signal, { requestId, structured: true }),
     runPlan,

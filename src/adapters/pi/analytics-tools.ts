@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import type { Analytics, AnalyticsState } from "../../application/analytics.ts";
 import { maxRows, salesTurnTimeoutMs } from "../../domain/query-state.ts";
+import type { QueryState } from "../../domain/query-state.ts";
 
 const tools = ["cube_search", "cube_ask", "cube_query"];
 const stateEntry = "analytics-query-state";
@@ -83,7 +84,8 @@ function renderOutcome(result: QueryOutcome) {
   ].join("\n");
 }
 
-export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, sales = false) {
+export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, sales = false,
+  onValidated?: (state: QueryState, question: string) => Promise<boolean>) {
   let saved = "";
   let toolCalls = 0;
   let reminded = false;
@@ -230,7 +232,13 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
       ? Type.Union([Type.Object(salesQueryFields, { additionalProperties: false }), salesPlan])
       : Type.Object(queryFields, { additionalProperties: false }),
     async execute(_id, draft, signal) {
-      return finish(await ("plan" in draft ? analytics.runPlan(draft.plan, signal) : analytics.query(draft, signal)));
+      const outcome = await ("plan" in draft ? analytics.runPlan(draft.plan, signal)
+        : analytics.query(draft, signal, onValidated));
+      if (outcome.kind === "error" && outcome.code === "QUERY_PREVIEW") {
+        return { content: [{ type: "text" as const, text: outcome.message }], details: outcome, terminate: false };
+      }
+      const result = finish(outcome);
+      return result;
     },
   });
 }

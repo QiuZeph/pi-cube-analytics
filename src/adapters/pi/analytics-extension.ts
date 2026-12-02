@@ -74,7 +74,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const analytics = new Proxy(activeAnalytics, {
     get: (_target, key: keyof typeof activeAnalytics) => activeAnalytics[key],
   });
-  registerAnalyticsTools(pi, analytics, sales);
+  let selectExamples: Parameters<typeof registerAnalyticsTools>[3];
   if (tracing) {
     const authorized = () => data.catalog.metrics.filter((metric) => canAccess(metric, accessTags));
     const scope = options.identity?.regions;
@@ -89,9 +89,9 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
         && (!scope || !query.region || scope.includes(query.region))));
     const mode = fewShotMode(process.env.ANALYTICS_FEW_SHOT);
     const lookup = options.lookupExamples ?? (mode === "vector" ? createVectorExampleLookup() : undefined);
-    let selection: { contextKey: string; chosen: Example[] } | undefined;
+    let chosen: Example[] = [];
     pi.on("before_agent_start", (event) => {
-      selection = undefined;
+      chosen = [];
       if (event.messageType !== "user") return;
       const { pending, repair } = analytics.getState();
       const originalQuestion = pending?.originalQuestion ?? repair?.originalQuestion ?? event.prompt;
@@ -103,24 +103,23 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")
         + "\n" + instructions;
     });
-    pi.on("context_with_system", async ({ messages }) => {
-      const context = analytics.getExampleContext();
+    selectExamples = async ({ metric }, question) => {
+      const eligible = allowedExamples.filter(({ turns }) =>
+        turns.every(({ query }) => !query.metric || query.metric === metric));
+      const selection = await retrieveExamples(mode, question, eligible, lookup);
+      chosen = selection.chosen;
+      tracing.setContext({ fewShotRecalledIds: selection.recalled, fewShotSource: selection.source });
+      return chosen.length > 0;
+    };
+    pi.on("context_with_system", ({ messages }) => {
       const system = messages[0];
-      if (!context || system?.role !== "system" || mode === "off") return;
-      const contextKey = JSON.stringify(context);
-      if (selection?.contextKey !== contextKey) {
-        const eligible = allowedExamples.filter(({ turns }) =>
-          turns.every(({ query }) => !query.metric || query.metric === context.metric));
-        const { chosen, recalled, source } = await retrieveExamples(mode, context.question, eligible, lookup);
-        tracing.setContext({ fewShotRecalledIds: recalled, fewShotSource: source });
-        selection = { contextKey, chosen };
-      }
-      const { chosen } = selection;
-      if (!chosen.length) return;
+      if (system?.role !== "system" || !chosen.length) return;
       const examplesText = "\n业务查询示例（只参考字段）\n" + JSON.stringify(chosen.map(({ turns }) =>
         turns.map(({ question, query }) => ({ question, query }))));
       tracing.setContext({ fewShotIds: chosen.map(({ id }) => id) });
+      chosen = [];
       return { messages: [{ ...system, sections: { ...system.sections, analyticsExamples: examplesText } }, ...messages.slice(1)] };
     });
   }
+  registerAnalyticsTools(pi, analytics, sales, selectExamples);
 }

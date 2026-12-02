@@ -25,7 +25,8 @@ export default function stage3Model(pi: ExtensionAPI) {
           return [typeof item.content === "string" ? item.content : item.content.map(({ text }) => text).join("\n"),
             ...Object.values(item.sections ?? {})];
         }).join("\n");
-        assert.equal(instructions.includes("业务查询示例（只参考字段）"), process.env.ANALYTICS_FEW_SHOT === "1");
+        const previewed = context.messages.slice(index + 1).some(({ role }) => role === "toolResult");
+        assert.equal(instructions.includes("业务查询示例（只参考字段）"), previewed && process.env.ANALYTICS_FEW_SHOT === "1");
         return query({
           mode: "new", metric: gross, groupBy: ["product"], region: "华东",
           time: lastMonth, sort: { field: gross, direction: "desc" }, limit: 5,
