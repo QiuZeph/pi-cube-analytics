@@ -1,0 +1,42 @@
+cubes:
+  - name: policy_rows
+    sql: |
+      SELECT * FROM (VALUES
+        ('east-1', 'east', 'fictional-east'),
+        ('south-1', 'south', 'fictional-south')
+      ) AS fixture(id, region, sensitive_code)
+    dimensions:
+      - name: id
+        sql: id
+        type: string
+        primary_key: true
+      - name: region
+        sql: region
+        type: string
+      - name: sensitive_code
+        sql: sensitive_code
+        type: string
+    measures:
+      - name: row_count
+        type: count
+    access_policy:
+      - group: "*"
+        conditions:
+          - if: "{ securityContext.testReader }"
+        member_level:
+          excludes: [sensitive_code]
+        row_level:
+          filters:
+            - member: region
+              operator: equals
+              values: ["{ securityContext.testRegion }"]
+      - group: "*"
+        conditions:
+          - if: "{ securityContext.testAuditor }"
+        member_level:
+          includes: "*"
+        row_level:
+          filters:
+            - member: region
+              operator: equals
+              values: ["{ securityContext.testRegion }"]

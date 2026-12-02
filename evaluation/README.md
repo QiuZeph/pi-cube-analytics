@@ -1,5 +1,18 @@
 # 销售评测与错误回流
 
+## Cube 声明式权限验收
+
+用独立项目启动和生产相同版本的 Cube Core 与 PostgreSQL。测试模型只有虚构数据，主应用的权限配置不参与测试。
+
+```powershell
+$env:CUBE_PORT = "4401"
+docker compose --env-file .env -p pi-cube-policy-test -f deploy/compose.yaml -f deploy/compose.cube-policy-test.yaml up -d --wait
+node --env-file=.env scripts/verify-cube-policy.mjs
+docker compose --env-file .env -p pi-cube-policy-test -f deploy/compose.yaml -f deploy/compose.cube-policy-test.yaml stop
+```
+
+普通角色的元数据隐藏虚构敏感列，直接请求该列时无法读取数据。华东和华南身份各自只能查到本区，审计角色也受区域条件约束。
+
 ## 目录发布与商品检索联调
 
 启动 `deploy/compose.mysql.yaml` 和 `deploy/compose.elasticsearch.yaml` 中的本机服务。设置 `CATALOG_MYSQL_PASSWORD`、指向目录数据库的 `CATALOG_MYSQL_URL`、标识当前 Cube 模型的 `CUBE_MODEL_VERSION`，以及 `CATALOG_ELASTICSEARCH_URL=http://127.0.0.1:19200`。

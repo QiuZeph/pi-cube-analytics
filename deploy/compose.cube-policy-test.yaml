@@ -1,0 +1,5 @@
+services:
+  cube:
+    volumes: !override
+      - ../tests/fixtures/cube-policy/model:/cube/conf/model:ro
+      - ../tests/fixtures/cube-policy/cube.js:/cube/conf/cube.js:ro
