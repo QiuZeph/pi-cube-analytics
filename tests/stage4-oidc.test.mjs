@@ -1,3 +1,6 @@
+import { createLocalCubeClient } from "../src/infrastructure/cube/client.ts";
+import { referenceSql } from "../scripts/evaluation/sales.mjs";
+import { runPostgres } from "../scripts/verification/postgres.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
@@ -85,6 +88,17 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
       let finishAsk;
       const host = {
         async ask(_question, emit) {
+          if (_question === "查询十月销售额") {
+            const rows = await createLocalCubeClient(identity).load({
+              measures: ["sales_gross.gross_revenue"], timezone: "Asia/Shanghai",
+              filters: [
+                { member: "sales_gross.order_date", operator: "afterOrOnDate", values: ["2026-10-01"] },
+                { member: "sales_gross.order_date", operator: "beforeDate", values: ["2026-11-01"] },
+              ],
+            });
+            emit({ type: "result", rows });
+            return;
+          }
           emit({ type: "progress", message: "正在处理查询条件与数据。" });
           await new Promise((resolve) => { finishAsk = resolve; });
         },
@@ -136,6 +150,20 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
     const created = await fetch(origin + "/api/sessions", { method: "POST", headers: { cookie: session } });
     assert.equal(created.status, 201);
     sessionPaths.push("/api/sessions/" + (await created.json()).sessionId);
+  }
+  if (process.env.VERIFY_OIDC_CUBE === "1") {
+    for (const [index, cookie] of [eastCookie, southCookie].entries()) {
+      const response = await fetch(origin + sessionPaths[index] + "/ask", {
+        method: "POST", headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ question: "查询十月销售额" }),
+      });
+      const event = (await response.text()).split("\n").find(line => line.startsWith('data: {"type":"result"'));
+      assert.ok(event, "缺少实际查询结果");
+      const sql = referenceSql({ regions: [index ? "south" : "east"] }, {
+        type: "result", metric: "gross_revenue", group: "total", start: "2026-10-01", endExclusive: "2026-11-01",
+      });
+      assert.equal(Number(JSON.parse(event.slice(6)).rows[0]["sales_gross.gross_revenue"]), Number(runPostgres(sql, true)));
+    }
   }
   assert.deepEqual(seen.map(({ regions }) => regions), [["east"], ["south"]]);
   assert.equal((await (await beginLogin("outsider", "three"))()).status, 403);
