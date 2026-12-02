@@ -1,4 +1,4 @@
-import { QueryError } from "../../domain/query-state.ts";
+import { normalize } from "../../domain/query-state.ts";
 import { isDeepStrictEqual } from "node:util";
 import { buildCatalog } from "../cube/catalog.ts";
 import { openReleaseStore } from "../release/mysql.ts";
@@ -28,7 +28,11 @@ export async function loadReleasedSearch(readMetadata: () => Promise<unknown>) {
       return await searchValues(client, artifact, release.snapshot.values, kind, term, allowed, signal);
     } catch {
       signal.throwIfAborted();
-      throw new QueryError("CUBE_UNAVAILABLE", "维度值检索暂不可用，请稍后重试");
+      const text = normalize(term);
+      if (!text) return [];
+      return release.snapshot.values.filter(value => value.dimensionId === kind
+        && (!allowed || allowed.includes(value.id))
+        && [value.id, value.label, ...value.aliases].some(name => normalize(name) === text)).slice(0, 8);
     }
   } : undefined;
   const semantic = milvus ? createMilvusCatalogSearch({

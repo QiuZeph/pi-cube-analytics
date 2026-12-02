@@ -16,7 +16,16 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
       return;
     }
     received.push(request.headers["x-request-id"]);
-    const forbidden = request.headers["x-request-id"] === "forbidden-test";
+    const id = request.headers["x-request-id"];
+    if (id === "persistent-test" || (id === "transient-test" && received.filter(item => item === id).length === 1)) {
+      response.writeHead(503).end(JSON.stringify({ error: "Temporarily unavailable" }));
+      return;
+    }
+    if (id === "transient-test") {
+      response.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    const forbidden = id === "forbidden-test";
     if (forbidden) response.statusCode = 403;
     response.end(JSON.stringify(forbidden ? { error: "Forbidden" } : received.length === 2 ? { data: [] } : { error: "Continue wait" }));
     if (received.length === 3) abort.abort();
@@ -35,6 +44,9 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
     });
     await assert.rejects(client.load(query, { requestId: "forbidden-test" }), { code: "FORBIDDEN" });
     assert.deepEqual(received, ["wait-test", "wait-test", "abort-test", "/cubejs-api/v1/running-query/abort-test", "forbidden-test"]);
+    assert.deepEqual(await client.load(query, { requestId: "transient-test" }), []);
+    await assert.rejects(client.load(query, { requestId: "persistent-test" }));
+    assert.deepEqual(received.slice(-4), ["transient-test", "transient-test", "persistent-test", "persistent-test"]);
   } finally {
     if (previousPort === undefined) delete process.env.CUBE_PORT;
     else process.env.CUBE_PORT = previousPort;

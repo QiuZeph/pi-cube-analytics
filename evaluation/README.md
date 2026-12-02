@@ -1,5 +1,11 @@
 # 销售评测与错误回流
 
+## Agent 请求预算与故障验收
+
+销售问数每轮最多调用八次工具，最多等待 30 秒，默认累计 Token 预算为 64,000。通过 `ANALYTICS_TURN_TOKEN_BUDGET` 配置预算。Pi 在模型报告实际用量后累计计数，达到预算即取消当前回合并拒绝进一步的工具调用。单次模型回复可以超过剩余预算。
+
+`node --test tests/pi-analytics-tools.test.mjs tests/cube-client.test.mjs tests/sales-analytics.test.mjs tests/sales-result-cache.test.mjs` 覆盖预算重置、重复检索、查询取消、Cube 瞬时与持续故障、多步停止和 Redis 故障回源。Elasticsearch 不可用时，同版本发布快照仍支持授权范围内的精确值匹配。
+
 ## Redis 查询结果缓存
 
 启动 `docker compose -f deploy/compose.redis.yaml up -d --wait`，配置 `ANALYTICS_REDIS_URL=redis://127.0.0.1:16389`。TTL 默认 60 秒。每次销售数据批次提交并可查询后，由发布流程写入新的唯一批次 ID，例如 `docker compose -f deploy/compose.redis.yaml exec -T redis redis-cli SET analytics:sales:data-version sales-batch-20261202-01`。同一批次 ID 只用于同一份数据。批次 ID 缺失时直接查询 Cube。

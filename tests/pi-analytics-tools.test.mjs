@@ -21,3 +21,38 @@ test("Pi 拦截同一轮第九次工具调用，新一轮恢复计数", () => {
   startTurn();
   assert.equal(invoke(1), undefined);
 });
+
+test("销售回合停止重复检索，修改条件后可以继续", () => {
+  const handlers = new Map();
+  registerAnalyticsTools(
+    { on: (event, handler) => handlers.set(event, handler), registerTool() {} }, { beginTurn() {} }, true,
+  );
+  const ctx = { sessionManager: { getBranch: () => [] } };
+  const call = term => handlers.get("tool_call")({ toolName: "cube_search", input: { term } }, ctx);
+  assert.equal(call(" 键盘 "), undefined);
+  assert.match(call("键盘").reason, /重复检索/u);
+  handlers.get("message_start")({ message: { role: "user", content: "查询另一商品" } });
+  assert.equal(call("键盘"), undefined);
+  assert.equal(call("鼠标"), undefined);
+});
+
+test("销售回合累计 Token 达到上限后阻止工具，下一轮恢复", () => {
+  const handlers = new Map();
+  registerAnalyticsTools(
+    { on: (event, handler) => handlers.set(event, handler), registerTool() {} },
+    { beginTurn() {} }, true, undefined, 100,
+  );
+  let aborted = 0;
+  const ctx = { abort: () => { aborted++; }, sessionManager: { getBranch: () => [] } };
+  const start = () => handlers.get("message_start")({ message: { role: "user", content: "查询销售额" } });
+  const consume = (totalTokens) => handlers.get("message_end")({ message: { role: "assistant", usage: { totalTokens } } }, ctx);
+  const invoke = () => handlers.get("tool_call")({ toolName: "cube_search", toolCallId: "search" }, ctx);
+  start();
+  consume(60);
+  assert.equal(invoke(), undefined);
+  consume(40);
+  assert.equal(aborted, 1);
+  assert.match(invoke().reason, /Token/u);
+  start();
+  assert.equal(invoke(), undefined);
+});

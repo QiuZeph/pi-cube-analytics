@@ -85,11 +85,18 @@ function renderOutcome(result: QueryOutcome) {
 }
 
 export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, sales = false,
-  onValidated?: (state: QueryState, question: string) => Promise<boolean>) {
+  onValidated?: (state: QueryState, question: string) => Promise<boolean>,
+  tokenBudget = Number(process.env.ANALYTICS_TURN_TOKEN_BUDGET ?? 64000)) {
   let saved = "";
   let toolCalls = 0;
   let reminded = false;
+  let usedTokens = 0;
+  let budgetReached = false;
+  let lastSearch: string | undefined;
   if (sales) {
+    if (!Number.isSafeInteger(tokenBudget) || tokenBudget < 1) {
+      throw new Error("ANALYTICS_TURN_TOKEN_BUDGET 必须为正整数");
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     pi.on("agent_start", (_event, ctx) => {
       timer ??= setTimeout(() => ctx.abort(), salesTurnTimeoutMs).unref();
@@ -97,6 +104,16 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     pi.on("agent_settled", () => {
       clearTimeout(timer);
       timer = undefined;
+    });
+    pi.on("message_end", ({ message }, ctx) => {
+      if (message.role !== "assistant" || budgetReached) return;
+      const count = message.usage?.totalTokens;
+      if (!Number.isSafeInteger(count) || count < 0) return;
+      usedTokens += count;
+      if (usedTokens >= tokenBudget) {
+        budgetReached = true;
+        ctx.abort();
+      }
     });
   }
   function persist() {
@@ -134,6 +151,9 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     const content = typeof message.content === "string" ? message.content
       : message.content.flatMap((item) => item.type === "text" ? [item.text] : []).join("\n");
     analytics.beginTurn(content);
+    usedTokens = 0;
+    budgetReached = false;
+    lastSearch = undefined;
     toolCalls = 0;
     reminded = false;
   });
@@ -163,11 +183,20 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
   pi.on("agent_settled", () => persist());
 
   pi.on("tool_call", (event, ctx) => {
+    if (budgetReached) return { block: true, reason: "本轮已达到 Token 预算，请重新提问。", terminate: true };
     if (!tools.includes(event.toolName)) {
       return { block: true, reason: "此入口仅开放三个问数工具。", terminate: true };
     }
     if (++toolCalls > 8) {
       return { block: true, reason: "本轮工具调用已达到上限，请重新提问。", terminate: true };
+    }
+    if (sales && event.toolName === "cube_search" && event.input) {
+      const { term, metric, kind } = event.input;
+      const key = JSON.stringify([kind ?? "metric", metric, typeof term === "string" ? term.normalize("NFKC").trim().toLowerCase() : term]);
+      if (key === lastSearch) return { block: true, reason: "相同检索条件已执行，本轮停止重复检索。", terminate: true };
+      lastSearch = key;
+    } else {
+      lastSearch = undefined;
     }
     const entry = ctx.sessionManager.getBranch().findLast((item) => item.type === "message" && item.message.role === "assistant");
     if (entry?.type !== "message" || entry.message.role !== "assistant") return;
