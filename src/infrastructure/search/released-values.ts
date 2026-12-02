@@ -1,9 +1,11 @@
 import { QueryError } from "../../domain/query-state.ts";
+import { isDeepStrictEqual } from "node:util";
+import { buildCatalog } from "../cube/catalog.ts";
 import { openReleaseStore } from "../release/mysql.ts";
 import { connectElasticsearch, searchValues } from "./elasticsearch.ts";
 import { createMilvusCatalogSearch } from "./milvus.ts";
 
-export async function loadReleasedSearch(catalogVersion: string) {
+export async function loadReleasedSearch(readMetadata: () => Promise<unknown>) {
   const url = process.env.CATALOG_ELASTICSEARCH_URL;
   const milvus = process.env.MILVUS_URL;
   if (!url && !milvus) return {};
@@ -12,9 +14,11 @@ export async function loadReleasedSearch(catalogVersion: string) {
   const store = openReleaseStore(mysql);
   const preview = process.env.CATALOG_SEARCH_PREVIEW_RELEASE;
   const release = await (preview ? store.load(preview) : store.active()).finally(() => store.close());
-  if (!release || release.snapshot.catalog.version !== catalogVersion) {
-    throw new Error("当前目录没有版本一致的检索发布");
-  }
+  if (!release) throw new Error("当前目录没有生效的检索发布");
+  const catalog = release.snapshot.catalog;
+  const { generatedAt: _oldTime, version: _oldVersion, ...published } = catalog;
+  const { generatedAt: _newTime, version: _newVersion, ...verified } = buildCatalog(catalog, await readMetadata());
+  if (!isDeepStrictEqual(published, verified)) throw new Error("发布目录与当前 Cube 模型不兼容");
   const artifact = release.indexes.elasticsearch.receipt?.artifact;
   if (url && !artifact) throw new Error("当前目录没有可用的 Elasticsearch 索引");
   if (milvus && !release.indexes.milvus.receipt) throw new Error("当前目录没有可用的 Milvus 索引");
@@ -33,5 +37,5 @@ export async function loadReleasedSearch(catalogVersion: string) {
   const lookupSemantic = semantic ? (kind: "metric" | "dimension", term: string, allowedIds: readonly string[], signal: AbortSignal) =>
     semantic.search(release, { text: term, kind, allowedIds, signal }) : undefined;
   const hasProduct = (id: string) => release.snapshot.values.some(value => value.dimensionId === "product" && value.id === id);
-  return { lookupValues, lookupSemantic, hasProduct };
+  return { catalog, lookupValues, lookupSemantic, hasProduct };
 }

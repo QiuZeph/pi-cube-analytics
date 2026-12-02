@@ -39,31 +39,44 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const fixedNow = sales && process.env.ANALYTICS_FIXED_NOW ? new Date(process.env.ANALYTICS_FIXED_NOW) : undefined;
   if (fixedNow && !Number.isFinite(fixedNow.getTime())) throw new Error("销售验收日期无效。");
   const client = createLocalCubeClient();
-  const snapshot = await readVerifiedCatalog(snapshotPath, config, await client.meta());
-  const data = createCubeAnalytics(snapshot, options.identity ? createLocalCubeClient(options.identity).load : client.load);
-  let search = sales ? await loadReleasedSearch(snapshot.version) : {};
-  if (sales) pi.on("before_agent_start", async event => {
-    if (event.messageType === "user") search = await loadReleasedSearch(snapshot.version);
-  });
+  let search = sales ? await loadReleasedSearch(client.meta) : {};
+  const snapshot = search.catalog ?? await readVerifiedCatalog(snapshotPath, config, await client.meta());
+  const execute = options.identity ? createLocalCubeClient(options.identity).load : client.load;
+  let data = createCubeAnalytics(snapshot, execute);
   const accessTags = options.identity?.accessTags ?? ["sales"];
   const tracePath = resolve(options.tracePath ?? process.env.ANALYTICS_TRACE_PATH ?? resolve(localDirectory, "sales/traces.jsonl"));
   const traceRelativePath = relative(localDirectory, tracePath);
   if (sales && (!traceRelativePath || traceRelativePath.startsWith("..") || isAbsolute(traceRelativePath))) {
     throw new Error("销售追踪文件必须位于项目的 .pi-local 目录内。");
   }
-  const tracing = sales ? installSalesTracing(pi, data.catalog.version, tracePath) : undefined;
+  const tracing = sales ? installSalesTracing(pi, () => data.catalog.version, tracePath) : undefined;
   const now = () => fixedNow ?? new Date();
   const mcp = sales ? createPiMcpClient(() => createAnalytics({
     catalog: data.catalog, data, accessTags, identity: options.identity, now, ...search,
   })) : undefined;
   if (mcp) pi.on("session_shutdown", () => mcp.close());
-  const analytics = createAnalytics({
+  const createTurnAnalytics = () => createAnalytics({
     catalog: data.catalog, data: mcp ? { ...data, execute: mcp.execute } : data,
     accessTags, identity: options.identity, now, lookupCatalog: mcp?.search, hasProduct: id => search.hasProduct?.(id) ?? true, onQuery: tracing?.recordQuery,
   });
+  let activeAnalytics = createTurnAnalytics();
+  if (sales && search.catalog) pi.on("message_start", async ({ message }) => {
+    if (message.role !== "user") return;
+    const next = await loadReleasedSearch(client.meta);
+    search = next;
+    if (next.catalog && next.catalog.version !== data.catalog.version) {
+      const previousState = activeAnalytics.getState();
+      data = createCubeAnalytics(next.catalog, execute);
+      activeAnalytics = createTurnAnalytics();
+      activeAnalytics.restore(previousState);
+    }
+  });
+  const analytics = new Proxy(activeAnalytics, {
+    get: (_target, key: keyof typeof activeAnalytics) => activeAnalytics[key],
+  });
   registerAnalyticsTools(pi, analytics, sales);
   if (tracing) {
-    const authorized = data.catalog.metrics.filter((metric) => canAccess(metric, accessTags));
+    const authorized = () => data.catalog.metrics.filter((metric) => canAccess(metric, accessTags));
     const scope = options.identity?.regions;
     const regionLabels = data.catalog.dimensions.find(({ id }) => id === "region")?.values
       ?.filter(({ id }) => scope?.includes(id)).map(({ id, label }) => label + "=" + id) ?? [];
@@ -72,7 +85,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       + "。区域筛选使用用户提到的名称或授权 ID。追问用 mode=followup，仅提交变化字段。区域排名用 groupBy=[region]。")
       : salesInstructions;
     const allowedExamples = (examples as Example[]).filter(({ turns }) =>
-      turns.every(({ query }) => (!query.metric || authorized.some(({ id }) => id === query.metric))
+      turns.every(({ query }) => (!query.metric || authorized().some(({ id }) => id === query.metric))
         && (!scope || !query.region || scope.includes(query.region))));
     const mode = fewShotMode(process.env.ANALYTICS_FEW_SHOT);
     const lookup = options.lookupExamples ?? (mode === "vector" ? createVectorExampleLookup() : undefined);
@@ -84,7 +97,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       const originalQuestion = pending?.originalQuestion ?? repair?.originalQuestion ?? event.prompt;
       tracing.setContext({
         originalQuestion,
-        authorizedCandidates: mentionedMetrics(originalQuestion, authorized).map(metricCandidate),
+        authorizedCandidates: mentionedMetrics(originalQuestion, authorized()).map(metricCandidate),
         fewShotMode: mode,
       });
       event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")

@@ -75,11 +75,11 @@ function stepsOf(value: unknown) {
   }) : undefined;
 }
 
-export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion: string, logPath: string) {
+export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion: string | (() => string), logPath: string) {
   function start(question: string) {
     return {
       traceId: randomUUID(), timestamp: new Date().toISOString(), started: performance.now(),
-      catalogVersion, question, originalQuestion: question,
+      catalogVersion: typeof catalogVersion === "function" ? catalogVersion() : catalogVersion, question, originalQuestion: question,
       authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[], fewShotRecalledIds: [] as string[], fewShotMode: undefined as string | undefined, fewShotSource: undefined as string | undefined,
       queries: [] as LoggedQuery[], tools: [] as Fields[], modelTurns: [] as Fields[],
       turnIndex: undefined as number | undefined,
