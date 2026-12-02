@@ -90,6 +90,8 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
   let saved = "";
   let toolCalls = 0;
   let reminded = false;
+  let lookedUpMetricForQuery = false;
+  let question = "";
   let usedTokens = 0;
   let budgetReached = false;
   let lastSearch: string | undefined;
@@ -151,6 +153,8 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     const content = typeof message.content === "string" ? message.content
       : message.content.flatMap((item) => item.type === "text" ? [item.text] : []).join("\n");
     analytics.beginTurn(content);
+    question = content;
+    lookedUpMetricForQuery = false;
     usedTokens = 0;
     budgetReached = false;
     lastSearch = undefined;
@@ -158,6 +162,16 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     reminded = false;
   });
   pi.on("agent_before_settle", (event) => {
+    if (!reminded && !budgetReached && lookedUpMetricForQuery && !analytics.needsMetricClarification()) {
+      reminded = true;
+      return {
+        entries: [...event.entries, {
+          type: "custom_message", customType: "analytics-tool-reminder", display: false,
+          content: "已找到指标，但尚未查询或保存澄清条件。请调用 cube_query，保留原问题的条件。用户没有给出时间时省略 time，由程序生成时间澄清。",
+        }],
+        continue: true,
+      };
+    }
     if (!analytics.needsMetricClarification()) return;
     if (!reminded) {
       reminded = true;
@@ -213,6 +227,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
   }
 
   function finish(outcome: QueryOutcome) {
+    lookedUpMetricForQuery = false;
     persist();
     return {
       content: [{ type: "text" as const, text: renderOutcome(outcome) }],
@@ -233,6 +248,10 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     }, { additionalProperties: false }),
     async execute(_id, { term, kind, metric }, signal) {
       const result = await analytics.search(term, kind ?? "metric", metric, signal);
+      if (sales && (kind ?? "metric") === "metric" && result.kind === "candidates" && result.candidates.length === 1
+          && /多少|合计|排名|走势|趋势|同比|环比/u.test(question)) {
+        lookedUpMetricForQuery = true;
+      }
       return {
         content: [{ type: "text", text: result.kind === "candidates" ? JSON.stringify(result) : result.message }],
         details: result,

@@ -69,6 +69,7 @@ for (const item of cases) {
       messages.push({ role: "assistant", content });
       record.usage = usage;
       record.actualType = output.type;
+      if (output.type === "clarification" && typeof output.field === "string") record.field = output.field.slice(0, 40);
       if (expect.type === "result") {
         const reference = referenceSql(item, expect);
         const expected = rows(reference);

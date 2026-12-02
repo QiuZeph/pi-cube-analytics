@@ -11,6 +11,21 @@ export default function stage4HttpModel(pi: ExtensionAPI) {
     const question = typeof user?.content === "string" ? user.content
       : user?.content.find((entry) => entry.type === "text")?.text;
     const month = question === "查询 2001 年 1 月销售额" ? "2001-01" : "2026-10";
+    if (question?.includes("已找到指标，但尚未查询或保存澄清条件")) {
+      return fauxAssistantMessage([fauxToolCall("cube_query", { mode: "new", metric: "gross_revenue" })], { stopReason: "toolUse" });
+    }
+    if (question === "授权区域的销售总额是多少？") {
+      const index = messages.findLastIndex(message => message.role === "user");
+      const lookup = messages.slice(index + 1).some(message => message.role === "toolResult" && message.toolName === "cube_search");
+      if (!lookup) {
+        return fauxAssistantMessage([fauxToolCall("cube_search", { term: "销售总额", kind: "metric" })], { stopReason: "toolUse" });
+      }
+      if (messages.at(-1)?.role === "toolResult") return fauxAssistantMessage("已找到销售总额。");
+      return fauxAssistantMessage([fauxToolCall("cube_query", { mode: "new", metric: "gross_revenue" })], { stopReason: "toolUse" });
+    }
+    if (question === "2026-10") {
+      return fauxAssistantMessage([fauxToolCall("cube_query", { mode: "new", time: { month } })], { stopReason: "toolUse" });
+    }
     if (question === "2026 年 10 月按销售总额从高到低列出授权区域内排名前五的商品。") {
       return fauxAssistantMessage([fauxToolCall("cube_query", {
         mode: "new", metric: "gross_revenue", time: { month }, groupBy: ["product"],

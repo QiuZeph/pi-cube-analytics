@@ -94,6 +94,12 @@ try {
         assert.equal(events.filter(({ type }) => type === "done").length, 1);
         return events;
       }
+      const missingTime = await ask("授权区域的销售总额是多少？");
+      assert.equal(missingTime.find(({ type }) => type === "clarification")?.field, "time", JSON.stringify(missingTime));
+      assert.ok(!missingTime.some(({ type }) => type === "result"));
+      const dated = await ask("2026-10");
+      const datedResult = dated.find(({ type }) => type === "result");
+      assert.equal(exactAmount(datedResult?.rows[0]?.gross_revenue), exactAmount(expectedRows[0].gross_revenue));
       const first = await ask("按区域列出 2026 年 10 月的收入");
       const clarification = first.find(({ type }) => type === "clarification");
       assert.equal(clarification?.field, "metric", JSON.stringify(first));
