@@ -18,7 +18,8 @@ test("Redis refreshes changed sales data, respects revoked scope and falls back 
   const sql = input => docker(["exec", "-i", "pi-cube-cache-regression-postgres-1",
     "psql", "-U", "analytics_admin", "-d", "analytics", "-v", "ON_ERROR_STOP=1"], input);
   const redis = "pi-cube-cache-redis-regression-redis-1";
-  const batch = () => docker(["exec", redis, "redis-cli", "SET", "analytics:sales:data-version", randomUUID()]);
+  const initial = randomUUID();
+  const publish = (old, next) => execFileSync(process.execPath, ["scripts/publish-sales-months.mjs", old, next, "2026-10"]); 
   t.after(() => sql("UPDATE sales.order_items SET discount_amount=5 WHERE item_id='demo-east-01-1';"));
   t.after(() => docker(["start", redis]));
   const admin = createLocalCubeClient();
@@ -31,8 +32,8 @@ test("Redis refreshes changed sales data, respects revoked scope and falls back 
     const data = createCubeAnalytics(snapshot, load);
     return createAnalytics({ data, catalog: data.catalog, identity, accessTags: identity.accessTags, now: () => new Date() });
   }
-  async function query(identity) {
-    return app(identity).queryStructured({ metric: "net_revenue", region: "east", productId: "p01", time: { month: "2026-10" } }, new AbortController().signal);
+  async function query(identity, month = "2026-10") {
+    return app(identity).queryStructured({ metric: "net_revenue", region: "east", productId: "p01", time: { month } }, new AbortController().signal);
   }
   async function amount(identity) {
     const result = await query(identity);
@@ -40,17 +41,25 @@ test("Redis refreshes changed sales data, respects revoked scope and falls back 
     return Number(result.rows[0].net_revenue);
   }
   sql("UPDATE sales.order_items SET discount_amount=5 WHERE item_id='demo-east-01-1';");
-  batch();
+  docker(["exec", redis, "redis-cli", "SET", "analytics:sales:data-version", initial]);
+  const monthVersion = randomUUID();
+  publish(initial, monthVersion);
   assert.equal(await amount(east), 285);
   assert.equal(await amount(east), 285);
   assert.equal(calls, 1);
+  const november = await query(east, "2026-11");
+  assert.equal(november.kind, "result");
   sql("UPDATE sales.order_items SET discount_amount=6 WHERE item_id='demo-east-01-1';");
-  batch();
+  const nextVersion = randomUUID();
+  publish(monthVersion, nextVersion);
+  publish(monthVersion, nextVersion);
+  assert.deepEqual((await query(east, "2026-11")).rows, november.rows);
+  assert.equal(calls, 2);
   assert.equal(await amount(east), 284);
   const revoked = await query({ ...east, regions: ["south"] });
   assert.equal(revoked.code, "FORBIDDEN");
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   docker(["stop", redis]);
   assert.equal(await amount(east), 284);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
 });
