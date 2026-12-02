@@ -38,7 +38,7 @@ type PlanStep = Pick<AnalyticsTable, "rows" | "query"> & {
   requestId: string;
   state: QueryState;
 };
-type Pending = { draft?: QueryPatch; clarification: Clarification; asks: number; originalQuestion?: string; verifyScope?: boolean };
+type Pending = { draft?: QueryPatch; clarification: Clarification; asks: number; originalQuestion?: string; verifyScope?: boolean; confirmedYearCalendar?: "calendar" | "fiscal" };
 type Repair = { draft: QueryPatch; field: RepairField; originalQuestion?: string; verifyScope?: boolean };
 export type AnalyticsState = { schemaVersion: 1; catalogVersion: string; last?: QueryState; pending?: Pending; repair?: Repair };
 type Turn = {
@@ -204,6 +204,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
           : { ...pending.draft, [field]: selected.id };
       }
       turn.confirmedMetric = field === "metric" ? selected.id : turn.resumed?.metric;
+      turn.confirmedYearCalendar = pending.confirmedYearCalendar;
       if (field === "region") turn.confirmedRegion = selected.id;
       turn.originalQuestion = pending.originalQuestion;
       turn.verifyScope = field !== "query" && (pending.verifyScope || !pending.draft);
@@ -219,8 +220,10 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     } else if (field === "product" && !options.length && pending.draft && !isNewQuestion(text)) {
       const term = text.trim();
       if (term && term.length <= 120) {
-        turn.resumed = { ...pending.draft, product: term, productId: undefined };
+        const knownId = hasProduct?.(term);
+        turn.resumed = { ...pending.draft, product: knownId ? undefined : term, productId: knownId ? term : undefined };
         turn.confirmedMetric = pending.draft.metric;
+        turn.confirmedYearCalendar = pending.confirmedYearCalendar;
         turn.originalQuestion = pending.originalQuestion;
         turn.verifyScope = pending.verifyScope;
         state = { ...state, pending: undefined };
@@ -529,6 +532,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         const nextDraft = resolvedMetric ? { ...draft, metric: resolvedMetric } : draft;
         state = { ...state, repair: undefined, pending: {
           draft: nextDraft, clarification, asks: 1, originalQuestion: active.originalQuestion ?? active.text, verifyScope: active.verifyScope,
+          confirmedYearCalendar: active.confirmedYearCalendar,
         } };
         active.requests++;
         return clarification;
