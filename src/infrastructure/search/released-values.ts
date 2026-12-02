@@ -37,5 +37,5 @@ export async function loadReleasedSearch(readMetadata: () => Promise<unknown>) {
   const lookupSemantic = semantic ? (kind: "metric" | "dimension", term: string, allowedIds: readonly string[], signal: AbortSignal) =>
     semantic.search(release, { text: term, kind, allowedIds, signal }) : undefined;
   const hasProduct = (id: string) => release.snapshot.values.some(value => value.dimensionId === "product" && value.id === id);
-  return { catalog, lookupValues, lookupSemantic, hasProduct };
+  return { catalog, releaseDigest: release.digest, lookupValues, lookupSemantic, hasProduct };
 }

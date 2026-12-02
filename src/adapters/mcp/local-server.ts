@@ -1,4 +1,5 @@
 import { loadReleasedSearch } from "../../infrastructure/search/released-values.ts";
+import { withSalesResultCache } from "../../infrastructure/cache/sales-results.ts";
 import { createAnalytics } from "../../application/analytics.ts";
 import { createCubeAnalytics } from "../../infrastructure/cube/analytics-data.ts";
 import { catalogProfile } from "../../infrastructure/cube/catalog-profile.ts";
@@ -21,7 +22,9 @@ export async function createAuthenticatedMcpServer(auth: McpAuth, publicOrigin?:
     auth, publicOrigin, readiness: cube.ready,
     async createApp(identity) {
       const search = await loadReleasedSearch(cube.meta);
-      const data = createCubeAnalytics(search.catalog ?? snapshot, createLocalCubeClient(identity).load);
+      const current = search.catalog ?? snapshot;
+      const load = withSalesResultCache(createLocalCubeClient(identity).load, identity, search.releaseDigest ?? current.version);
+      const data = createCubeAnalytics(current, load);
       return createAnalytics({ catalog: data.catalog, data, ...search, identity, accessTags: identity.accessTags, now: () => new Date() });
     },
   });

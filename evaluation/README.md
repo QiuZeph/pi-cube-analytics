@@ -1,5 +1,13 @@
 # 销售评测与错误回流
 
+## Redis 查询结果缓存
+
+启动 `docker compose -f deploy/compose.redis.yaml up -d --wait`，配置 `ANALYTICS_REDIS_URL=redis://127.0.0.1:16389`。TTL 默认 60 秒。每次销售数据批次提交并可查询后，由发布流程写入新的唯一批次 ID，例如 `docker compose -f deploy/compose.redis.yaml exec -T redis redis-cli SET analytics:sales:data-version sales-batch-20261202-01`。同一批次 ID 只用于同一份数据。批次 ID 缺失时直接查询 Cube。
+
+缓存按身份、指标权限、区域范围、目录发布、数据批次及实际 Cube Query 隔离。每次请求照常鉴权并验证查询条件，回源请求使用 Cube 的 `no-cache` 模式，避免把 Cube 内存中的旧结果写入新批次。缓存只保存成功返回的原始行。响应的请求号、权限和展示字段由应用重新生成。
+
+真实服务测试使用 `ANALYTICS_REDIS_TEST_URL=redis://127.0.0.1:16389`，执行 `node --env-file=.env --test tests/sales-result-cache.test.mjs`。发布切换测试需要真实的 MySQL 测试库和双索引服务，设置 `VERIFY_CATALOG_CUTOVER=1` 后执行 `node --env-file=.env --test tests/catalog-cutover.test.mjs`。测试会在同一 MCP 会话中切换发布和回滚。
+
 ## Cube 声明式权限验收
 
 用独立项目启动和生产相同版本的 Cube Core 与 PostgreSQL。测试模型只有虚构数据，主应用的权限配置不参与测试。

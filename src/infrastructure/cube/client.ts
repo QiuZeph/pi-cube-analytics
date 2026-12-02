@@ -77,7 +77,7 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
   async function request(
     path: "/meta" | "/load",
     query?: CubeQuery,
-    options?: { requestId?: string; signal?: AbortSignal },
+    options?: { requestId?: string; signal?: AbortSignal; fresh?: boolean },
   ): Promise<unknown> {
     const now = Math.floor(Date.now() / 1000);
     const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
@@ -97,7 +97,7 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
           response = await fetch(baseUrl + path, {
             method: query ? "POST" : "GET",
             headers: { Authorization: authorization, "Content-Type": "application/json", "x-request-id": requestId },
-            body: query ? JSON.stringify({ query }) : undefined,
+            body: query ? JSON.stringify({ query, ...(options?.fresh ? { cache: "no-cache" } : {}) }) : undefined,
             signal,
           });
         } catch (error) {
@@ -143,7 +143,7 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
       }
     },
     meta: () => request("/meta"),
-    async load(query: CubeQuery, options?: { requestId?: string; signal?: AbortSignal }) {
+    async load(query: CubeQuery, options?: { requestId?: string; signal?: AbortSignal; fresh?: boolean }) {
       const response = await request("/load", query, options) as { data?: Record<string, unknown>[] };
       if (!Array.isArray(response?.data)) {
         throw new Error("Cube /load 返回值缺少 data 数组");

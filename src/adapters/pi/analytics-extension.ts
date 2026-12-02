@@ -1,4 +1,5 @@
 import { loadReleasedSearch } from "../../infrastructure/search/released-values.ts";
+import { withSalesResultCache } from "../../infrastructure/cache/sales-results.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +43,10 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   let search = sales ? await loadReleasedSearch(client.meta) : {};
   const snapshot = search.catalog ?? await readVerifiedCatalog(snapshotPath, config, await client.meta());
   const execute = options.identity ? createLocalCubeClient(options.identity).load : client.load;
-  let data = createCubeAnalytics(snapshot, execute);
+  const createData = (catalog: typeof snapshot) => createCubeAnalytics(catalog, sales
+    ? (query, request) => withSalesResultCache(execute, options.identity, search.releaseDigest ?? catalog.version)(query, request)
+    : execute);
+  let data = createData(snapshot);
   const accessTags = options.identity?.accessTags ?? ["sales"];
   const tracePath = resolve(options.tracePath ?? process.env.ANALYTICS_TRACE_PATH ?? resolve(localDirectory, "sales/traces.jsonl"));
   const traceRelativePath = relative(localDirectory, tracePath);
@@ -66,7 +70,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     search = next;
     if (next.catalog && next.catalog.version !== data.catalog.version) {
       const previousState = activeAnalytics.getState();
-      data = createCubeAnalytics(next.catalog, execute);
+      data = createData(next.catalog);
       activeAnalytics = createTurnAnalytics();
       activeAnalytics.restore(previousState);
     }
