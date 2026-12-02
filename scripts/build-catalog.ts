@@ -7,6 +7,7 @@ import { createLocalCubeClient } from "../src/infrastructure/cube/client.ts";
 import { openReleaseStore } from "../src/infrastructure/release/mysql.ts";
 import { makeReleaseSnapshot } from "../src/infrastructure/release/snapshot.ts";
 import { buildValuesIndex, connectElasticsearch } from "../src/infrastructure/search/elasticsearch.ts";
+import { createMilvusCatalogSearch } from "../src/infrastructure/search/milvus.ts";
 
 function requireEnv(name: string) {
   const value = process.env[name]?.trim();
@@ -28,8 +29,8 @@ function salesProducts(): { id: string; label: string }[] {
 
 async function manageRelease(args: string[]) {
   const [action, id, ...extra] = args;
-  if (extra.length || (action === "active" ? id : !["stage", "status", "index-values", "publish", "rollback"].includes(action) || !id)) {
-    throw new Error("用法：catalog:sales -- --release stage|status|index-values|publish|rollback <ID>，或 --release active");
+  if (extra.length || (action === "active" ? id : !["stage", "status", "index-values", "index-semantic", "publish", "rollback"].includes(action) || !id)) {
+    throw new Error("用法：catalog:sales -- --release stage|status|index-values|index-semantic|publish|rollback <ID>，或 --release active");
   }
   const store = openReleaseStore(requireEnv("CATALOG_MYSQL_URL"));
   try {
@@ -46,6 +47,14 @@ async function manageRelease(args: string[]) {
         const client = connectElasticsearch(requireEnv("CATALOG_ELASTICSEARCH_URL"), process.env.CATALOG_ELASTICSEARCH_API_KEY);
         await store.buildIndex(id, "elasticsearch", (snapshot, releaseId, attempt) =>
           buildValuesIndex(client, snapshot.values, releaseId, attempt));
+        break;
+      }
+      case "index-semantic": {
+        const adapter = createMilvusCatalogSearch({
+          url: requireEnv("MILVUS_URL"), token: process.env.MILVUS_TOKEN,
+          modelPath: process.env.CATALOG_EMBEDDING_MODEL_PATH,
+        });
+        await store.buildIndex(id, "milvus", adapter.buildIndex);
         break;
       }
       case "publish":

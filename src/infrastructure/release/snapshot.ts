@@ -5,7 +5,12 @@ export const indexKinds = ["elasticsearch", "milvus"] as const;
 export type IndexKind = typeof indexKinds[number];
 export type ReleaseValue = { dimensionId: string; id: string; label: string; aliases: string[] };
 export type ReleaseSnapshot = { catalog: Catalog; sourceVersion: string; values: ReleaseValue[] };
-export type IndexReceipt = { artifact: string; count: number; digest: string };
+export type IndexReceipt = {
+  artifact: string;
+  count: number;
+  digest: string;
+  embedding?: { model: string; revision: string; dimensions: number };
+};
 export type IndexState = {
   status: "pending" | "building" | "ready" | "failed";
   attemptId: string | null;

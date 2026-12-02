@@ -13,6 +13,19 @@ npm run verify:mcp
 
 预览适合本地联调，服务启动时会校验索引对应的目录版本。常规运行使用 MySQL 当前生效的目录版本。正式发布要求 Elasticsearch 和 Milvus 两种索引均已就绪。切换目录后重启消费者加载新版本。
 
+语义检索使用本地 BGE-small-zh-v1.5 模型。将 [固定版本](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781) 的 `config.json`、`tokenizer.json`、`tokenizer_config.json` 和 `onnx/model_quantized.onnx` 保存到 `.pi-local/models/bge-small-zh-v1.5`，或通过 `CATALOG_EMBEDDING_MODEL_PATH` 指定目录。应用会核对模型文件摘要。
+
+```powershell
+docker compose -f deploy/compose.milvus.yaml up -d --wait
+$env:MILVUS_URL = "http://127.0.0.1:19530"
+npm run catalog:sales -- --release index-semantic october-example
+npm run catalog:sales -- --release publish october-example
+Remove-Item Env:CATALOG_SEARCH_PREVIEW_RELEASE -ErrorAction SilentlyContinue
+npm run verify:mcp
+```
+
+指标和维度优先用已有名称匹配，找不到时再调用 Milvus。授权候选范围在向量检索前传入，返回结果还会按目录复核。验收同时检查口语问法和「收入」的原有歧义。
+
 进阶开发使用同一套[十月华东样本答案](./october-east.json)和[独立 PostgreSQL SQL](./october-east.sql)对账。在已经运行的本地样本环境执行 `npm run sales:setup`，然后执行 `npm run verify:sales-baseline`。只读账号查询十月华东键盘的两笔明细，销售总额为 300.00 元，净收入为 285.00 元，华东全部商品净收入为 1536.00 元。结束时间为上海时区 11 月 1 日零点，排除 11 月成交的键盘订单。实际结果、SQL 和样本文件摘要保存在 `.pi-local/sales-baseline.json`。现有 Pi、Cube、权限和排序回归由 `npm run verify:all` 验收。
 
 [独立题库](./sales-cases.json)的每个案例指定测试身份范围、提问顺序以及预期结果、澄清或拒绝。查数由只读 PostgreSQL 查询生成标准结果，比较指标、行和金额，另外验证统计区间、分组和排序。与[提示词示例](../config/sales-exemplars.json)重复的问句会在加载时被拦截。加入新题时还应由人工检查同义改写，避免把训练题带进独立评测。

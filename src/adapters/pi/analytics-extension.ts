@@ -1,4 +1,4 @@
-import { loadValueLookup } from "../../infrastructure/search/released-values.ts";
+import { loadReleasedSearch } from "../../infrastructure/search/released-values.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +40,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const client = createLocalCubeClient();
   const snapshot = await readVerifiedCatalog(snapshotPath, config, await client.meta());
   const data = createCubeAnalytics(snapshot, options.identity ? createLocalCubeClient(options.identity).load : client.load);
-  const lookupValues = sales ? await loadValueLookup(snapshot.version) : undefined;
+  const search = sales ? await loadReleasedSearch(snapshot.version) : {};
   const accessTags = options.identity?.accessTags ?? ["sales"];
   const tracePath = resolve(options.tracePath ?? process.env.ANALYTICS_TRACE_PATH ?? resolve(localDirectory, "sales/traces.jsonl"));
   const traceRelativePath = relative(localDirectory, tracePath);
@@ -50,7 +50,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const tracing = sales ? installSalesTracing(pi, data.catalog.version, tracePath) : undefined;
   const now = () => fixedNow ?? new Date();
   const mcp = sales ? createPiMcpClient(() => createAnalytics({
-    catalog: data.catalog, data, accessTags, identity: options.identity, now, lookupValues,
+    catalog: data.catalog, data, accessTags, identity: options.identity, now, ...search,
   })) : undefined;
   if (mcp) pi.on("session_shutdown", () => mcp.close());
   const analytics = createAnalytics({

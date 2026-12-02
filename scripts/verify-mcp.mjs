@@ -118,6 +118,13 @@ try {
       const keyboardQuestion = process.env.CATALOG_ELASTICSEARCH_URL && !live
         ? "查 2026 年 10 月华东键的净收入" : "查 2026 年 10 月华东商品 p01 的净收入";
       const keyboardInput = { metric: "net_revenue", time: input.time, region: "east", productId: "p01" };
+      if (process.env.MILVUS_URL) {
+        const exact = await call("cube_search", { term: "收入" });
+        assert.equal(exact.ambiguous, true);
+        assert.deepEqual(exact.candidates.map(({ id }) => id).sort(), ["gross_revenue", "net_revenue"]);
+        const semantic = await call("cube_search", { term: "扣完折扣收了多少钱" });
+        assert.ok(semantic.candidates?.some(({ id }) => id === "net_revenue"), JSON.stringify(semantic));
+      }
       if (process.env.CATALOG_ELASTICSEARCH_URL) {
         const product = await call("cube_dimensions", { kind: "product", term: "键", metric: keyboardInput.metric });
         assert.deepEqual(product.candidates.map(({ id }) => id), ["p01"]);

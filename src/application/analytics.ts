@@ -65,6 +65,7 @@ type Dependencies = {
   data: AnalyticsData;
   lookupCatalog?: CatalogLookup;
   lookupValues?: (kind: "product" | "region", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => Promise<Candidate[]>;
+  lookupSemantic?: (kind: "metric" | "dimension", term: string, allowed: readonly string[], signal: AbortSignal) => Promise<{id: string; score: number}[]>;
   onQuery?: (receipt: QueryReceipt) => void;
 };
 
@@ -136,7 +137,7 @@ function hasTimedOut(signal?: AbortSignal) {
   return signal?.aborted && signal.reason?.name === "TimeoutError";
 }
 
-export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, lookupValues, onQuery }: Dependencies) {
+export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, lookupValues, lookupSemantic, onQuery }: Dependencies) {
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
   const regions = catalog.dimensions.find(({ id }) => id === "region")?.values ?? [];
   const allowedRegions = identity && regions.filter(({ id }) => identity.regions.includes(id)).map(({ id }) => id);
@@ -640,7 +641,20 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
           return result;
         }
         const exact = authorized.filter((metric) => names(metric).includes(text));
-        const metrics = exact.length ? exact : authorized.filter((metric) => names(metric).some((name) => name.includes(text)));
+        let metrics = exact.length ? exact : authorized.filter((metric) => names(metric).some((name) => name.includes(text)));
+        if (!metrics.length && text && lookupSemantic) {
+          try {
+            const hits = await lookupSemantic("metric", term, authorized.map(({ id }) => id), signal);
+            const eligible = hits.filter(({ id, score }) => score >= 0.35 && authorized.some(metric => metric.id === id));
+            const best = Math.max(...eligible.map(({ score }) => score));
+            metrics = eligible.filter(({ score }) => best - score <= 0.05)
+              .flatMap(({ id }) => authorized.filter(metric => metric.id === id));
+          } catch {
+            if (signal.aborted) return cancelled;
+            return { kind: "error", code: "CUBE_UNAVAILABLE", message: "指标语义检索暂不可用，请尝试指标全称。" };
+          }
+          if (signal.aborted) return cancelled;
+        }
         if (metrics.length > 1 && !turn.searchChoices) turn.searchChoices = metrics;
         return { kind: "candidates", ambiguous: metrics.length > 1, candidates: metrics.slice(0, 8).map(metricCandidate) };
       }
@@ -669,9 +683,15 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
           const candidates = await observeQuery({ customer: term.trim() }, options, () => data.lookupCustomers(term.trim(), options));
           return signal.aborted ? cancelled : { kind: "candidates", ambiguous: candidates.length > 1, candidates };
         }
-        const candidates = catalog.dimensions.filter(({ id, aliases, title }) =>
-          (metric.allowedGroupBy.includes(id) || metric.allowedFilters.includes(id))
-          && [id, title, ...aliases].some((name) => normalize(name).includes(text)));
+        const permitted = catalog.dimensions.filter(({ id }) => metric.allowedGroupBy.includes(id) || metric.allowedFilters.includes(id));
+        let candidates = permitted.filter(({ id, aliases, title }) =>
+          [id, title, ...aliases].some((name) => normalize(name).includes(text)));
+        if (!candidates.length && text && lookupSemantic) {
+          const hits = await lookupSemantic("dimension", term, permitted.map(({ id }) => id), signal);
+          if (signal.aborted) return cancelled;
+          candidates = hits.filter(({ score }) => score >= 0.35)
+            .flatMap(({ id }) => permitted.filter(dimension => dimension.id === id));
+        }
         return { kind: "candidates", ambiguous: candidates.length > 1, candidates: candidates.slice(0, 8).map((dimension) =>
           allowedRegions && dimension.id === "region" && dimension.values
             ? { ...dimension, values: dimension.values.filter(({ id }) => authorizedRegion(id)) }

@@ -6,14 +6,29 @@ import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.t
 
 const time = { month: "2026-10" };
 const identity = { subject: "east-reader", accessTags: ["sales"], regions: ["east"] };
-function setup(config = sales) {
+function setup(config = sales, lookupSemantic) {
   const calls = [];
   const data = createCubeAnalytics({ ...config, version: "product-test",
     metrics: config.metrics.map((m) => ({ ...m, title: m.aliases[0], definition: "测试口径" })),
   }, async (query) => { calls.push(query); return []; });
-  const app = createAnalytics({ data, catalog: data.catalog, identity, accessTags: identity.accessTags, now: () => new Date() });
+  const app = createAnalytics({ data, catalog: data.catalog, identity, accessTags: identity.accessTags, now: () => new Date(), lookupSemantic });
   return { app, calls };
 }
+
+test("exact ambiguous aliases take precedence and semantic hits cannot expand metric access", async () => {
+  let searches = 0;
+  const config = { ...sales, metrics: [...sales.metrics, {
+    ...sales.metrics[0], id: "private_metric", accessTags: ["private"],
+  }] };
+  const { app } = setup(config, async (_kind, _term, allowed) => {
+    searches++;
+    assert.deepEqual(allowed, ["gross_revenue", "net_revenue"]);
+    return [{ id: "private_metric", score: 1 }, { id: "net_revenue", score: 0.92 }];
+  });
+  assert.equal((await app.search("收入", "metric")).ambiguous, true);
+  assert.equal(searches, 0);
+  assert.deepEqual((await app.search("扣完折扣收了多少钱", "metric")).candidates.map(({ id }) => id), ["net_revenue"]);
+});
 
 for (const [metric, view] of [["gross_revenue", "sales_gross"], ["net_revenue", "sales_net"]]) {
   test(metric + " resolves every member against its own view, including the required row scope", async () => {

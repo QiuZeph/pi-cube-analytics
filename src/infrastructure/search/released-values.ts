@@ -1,26 +1,36 @@
 import { QueryError } from "../../domain/query-state.ts";
 import { openReleaseStore } from "../release/mysql.ts";
 import { connectElasticsearch, searchValues } from "./elasticsearch.ts";
+import { createMilvusCatalogSearch } from "./milvus.ts";
 
-export async function loadValueLookup(catalogVersion: string) {
+export async function loadReleasedSearch(catalogVersion: string) {
   const url = process.env.CATALOG_ELASTICSEARCH_URL;
-  if (!url) return undefined;
+  const milvus = process.env.MILVUS_URL;
+  if (!url && !milvus) return {};
   const mysql = process.env.CATALOG_MYSQL_URL;
   if (!mysql) throw new Error("启用目录检索需要设置 CATALOG_MYSQL_URL");
   const store = openReleaseStore(mysql);
   const preview = process.env.CATALOG_SEARCH_PREVIEW_RELEASE;
   const release = await (preview ? store.load(preview) : store.active()).finally(() => store.close());
-  const artifact = release?.indexes.elasticsearch.receipt?.artifact;
-  if (!release || !artifact || release.snapshot.catalog.version !== catalogVersion) {
-    throw new Error("当前目录没有可用且版本一致的 Elasticsearch 索引");
+  if (!release || release.snapshot.catalog.version !== catalogVersion) {
+    throw new Error("当前目录没有版本一致的检索发布");
   }
-  const client = connectElasticsearch(url, process.env.CATALOG_ELASTICSEARCH_API_KEY);
-  return async (kind: "product" | "region", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => {
+  const artifact = release.indexes.elasticsearch.receipt?.artifact;
+  if (url && !artifact) throw new Error("当前目录没有可用的 Elasticsearch 索引");
+  if (milvus && !release.indexes.milvus.receipt) throw new Error("当前目录没有可用的 Milvus 索引");
+  const client = url ? connectElasticsearch(url, process.env.CATALOG_ELASTICSEARCH_API_KEY) : undefined;
+  const lookupValues = client && artifact ? async (kind: "product" | "region", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => {
     try {
       return await searchValues(client, artifact, release.snapshot.values, kind, term, allowed, signal);
     } catch {
       signal.throwIfAborted();
       throw new QueryError("CUBE_UNAVAILABLE", "维度值检索暂不可用，请稍后重试");
     }
-  };
+  } : undefined;
+  const semantic = milvus ? createMilvusCatalogSearch({
+    url: milvus, token: process.env.MILVUS_TOKEN, modelPath: process.env.CATALOG_EMBEDDING_MODEL_PATH,
+  }) : undefined;
+  const lookupSemantic = semantic ? (kind: "metric" | "dimension", term: string, allowedIds: readonly string[], signal: AbortSignal) =>
+    semantic.search(release, { text: term, kind, allowedIds, signal }) : undefined;
+  return { lookupValues, lookupSemantic };
 }
