@@ -79,3 +79,24 @@ test("real Redis expires Cube rows and uses a new namespace after the data versi
   assert.deepEqual(await load(query), first);
   assert.equal(calls, 3);
 });
+test("month versions isolate unrelated periods and invalidate spanning queries", async () => {
+  let manifest = { revision: "a", global: "a", months: {} };
+  const storage = new Map();
+  const reader = { subject: "months", regions: ["east"], accessTags: ["sales"] };
+  let calls = 0;
+  const load = cacheCubeLoad(async () => [{ amount: ++calls }], {
+    get: async key => key === "batch" ? JSON.stringify(manifest) : storage.get(key),
+    set: async (key, value) => { storage.set(key, value); },
+  }, { scope: reader, release: "test", versionKey: "batch", ttl: 60 });
+  const run = async (start, end) => (await load({ measures: ["sales_net.net_revenue"], timezone: "Asia/Shanghai", filters: [
+    { member: "sales_net.order_date", operator: "afterOrOnDate", values: [start + "T00:00:00.000"] },
+    { member: "sales_net.order_date", operator: "beforeDate", values: [end + "T00:00:00.000"] },
+  ] }))[0].amount;
+  const sample = async () => [await run("2026-01-01", "2026-02-01"), await run("2026-02-01", "2026-03-01"),
+    await run("2026-01-01", "2026-03-01")];
+  assert.deepEqual(await sample(), [1, 2, 3]);
+  manifest = { ...manifest, revision: "b", months: { "2026-01": "b" } };
+  assert.deepEqual(await sample(), [4, 2, 5]);
+  manifest = { revision: "c", global: "c", months: {} };
+  assert.deepEqual(await sample(), [6, 7, 8]);
+});

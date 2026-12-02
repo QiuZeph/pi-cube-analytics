@@ -1,3 +1,4 @@
+import { resultVersion } from "./sales-versions.ts";
 import { createHash } from "node:crypto";
 import { createClient } from "redis";
 import type { RuntimeEvent } from "../../application/runtime-events.ts";
@@ -20,7 +21,7 @@ export function cacheCubeLoad(load: Load, cache: Cache, { scope, release, versio
         const filters = query.filters?.toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
         const normalized = { ...query, filters };
         key = "analytics:results:v1:" + createHash("sha256").update(JSON.stringify([
-          scope.subject, [...scope.accessTags].sort(), [...scope.regions].sort(), release, batch, normalized,
+          scope.subject, [...scope.accessTags].sort(), [...scope.regions].sort(), release, resultVersion(batch, query), normalized,
         ])).digest("hex");
         const cached = await cache.get(key);
         if (cached) {
