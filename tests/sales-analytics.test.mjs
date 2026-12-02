@@ -313,3 +313,21 @@ test("第二步失败仍记录已经执行的两步和第一步的行数及各�
   assert.ok(receipts.every(({ durationMs }) => Number.isFinite(durationMs) && durationMs >= 0));
   assert.equal(app.getState().last, undefined);
 });
+
+test("限定区域的最低地区及其商品排名与 PostgreSQL 对账", {skip: process.env.VERIFY_SCOPED_PLAN !== "1"}, async () => {
+  const { createLocalCubeClient } = await import("../src/infrastructure/cube/client.ts");
+  const { referenceSql } = await import("../scripts/evaluation/sales.mjs");
+  const { runPostgres } = await import("../scripts/verification/postgres.ts");
+  const identity = {subject: "scope-test", regions: ["east", "south", "north"], accessTags: ["sales"]};
+  const cube = createLocalCubeClient(identity);
+  const data = createCubeAnalytics(buildCatalog(salesConfig, await cube.meta()), cube.load);
+  const app = createAnalytics({data, catalog: data.catalog, identity, accessTags: identity.accessTags, now: () => new Date("2026-11-30T12:00:00Z")});
+  app.beginTurn("只在华东和华南里找十月销售额最低的地区，再看商品排名");
+  const result = await app.runPlan({kind: "lowest_region_products", metric: "gross_revenue", time: {month: "2026-10"}, limit: 3});
+  assert.equal(result.kind, "result", result.message);
+  assert.equal(result.steps[0].rows[0]["region.id"], "south");
+  const sql = referenceSql({regions: ["east", "south"]}, {type: "result", lowestRegion: true, metric: "gross_revenue",
+    start:"2026-10-01", endExclusive:"2026-11-01", group:"product", limit:3});
+  const expected = JSON.parse(runPostgres("select json_agg(r) from (" + sql + ") r", true));
+  assert.deepEqual(result.rows, expected);
+});
