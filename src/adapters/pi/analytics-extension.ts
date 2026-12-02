@@ -9,7 +9,8 @@ import { createPiMcpClient } from "./mcp-client.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { createAnalytics } from "../../application/analytics.ts";
 import { canAccess, mentionedMetrics, metricCandidate } from "../../application/catalog-search.ts";
-import { chooseExamples, type Example } from "../../application/few-shot.ts";
+import { fewShotMode, retrieveExamples, type Example, type VectorExampleLookup } from "../../application/few-shot.ts";
+import { createVectorExampleLookup } from "../../infrastructure/search/few-shot-vectors.ts";
 import { createCubeAnalytics } from "../../infrastructure/cube/analytics-data.ts";
 import { catalogProfile } from "../../infrastructure/cube/catalog-profile.ts";
 import { readVerifiedCatalog } from "../../infrastructure/cube/catalog.ts";
@@ -21,16 +22,16 @@ const salesInstructions = [
   "当前目录是销售演示，以下销售字段约定优先于通用示例。每次只调用一个工具。",
   "销售总额或销售额用 gross_revenue，净收入用 net_revenue；如果只说收入，先用 cube_ask(field=metric) 提交原题的完整草稿，不擅自选指标。",
   "商品、区域、下单时间分别用 product、region、order_date；按月趋势 groupBy=[order_date]，granularity=month，按 order_date 正序。",
-  "商品名称先用 cube_search(kind=product, metric=已确认指标) 查找；遇到多个候选先请用户选择，再用已确认的 productId。缺少商品 ID 时请用户补充，勿猜测或直接汇总全部商品。追问改查全部商品时传 productId=null。",
+  "用户提供商品名称时在草稿的 product 字段保留原词，口径确认后由程序检索和处理同名候选。用户直接提供商品 ID 时用 productId。追问改查全部商品时传 productId=null。",
   "按区域 ID 排序用 sort={field:region,direction:asc 或 desc}。口径澄清时必须把原问题的排序和行数限制也写进草稿。",
   cliRegionInstructions,
-  "上个月使用 time={month:last}。日期区间的 endExclusive 不包含当天。按销售额排名使用对应指标倒序和用户给的 limit。",
+  "上个月使用 time={month:last}，上个季度用 time={quarter:last}。指定年份用 time={year:YYYY}，用户明确自然年或财年时分别加 basis=calendar 或 basis=fiscal。日期区间的 endExclusive 不包含当天。按销售额排名使用对应指标倒序和用户给的 limit。",
   "销售查询必须提供日期，追问可沿用已确认的日期。缺少日期时提交当前草稿，让程序要求用户补充 YYYY-MM。",
   "用户先从全部区域找销售最低区域，再找该区域商品排名时，只调用一次 cube_query，参数为 {plan:{kind:lowest_region_products,metric,time,limit}}。程序用上一步的结果决定区域。要求在指定区域间比较时，说明两步模板暂不支持此范围，可以分别查询指定区域。",
   "用户确认指标后调用 cube_query 恢复原草稿。利润、毛利润、净利润属于单独指标，当前目录未开放。用户问利润时先用 cube_search 搜索利润，不用销售额或净收入代替。其他未知指标也先按原词搜索。",
 ].join("\n");
 
-type ExtensionOptions = { profile?: string; identity?: AnalyticsIdentity; tracePath?: string };
+type ExtensionOptions = { profile?: string; identity?: AnalyticsIdentity; tracePath?: string; lookupExamples?: VectorExampleLookup };
 
 export async function registerAnalyticsExtension(pi: ExtensionAPI, options: ExtensionOptions = {}) {
   const { name, config, snapshotPath } = catalogProfile(options.profile ?? process.env.ANALYTICS_PROFILE);
@@ -70,20 +71,40 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     const allowedExamples = (examples as Example[]).filter(({ turns }) =>
       turns.every(({ query }) => (!query.metric || authorized.some(({ id }) => id === query.metric))
         && (!scope || !query.region || scope.includes(query.region))));
+    const mode = fewShotMode(process.env.ANALYTICS_FEW_SHOT);
+    const lookup = options.lookupExamples ?? (mode === "vector" ? createVectorExampleLookup() : undefined);
+    let selection: { contextKey: string; chosen: Example[] } | undefined;
     pi.on("before_agent_start", (event) => {
+      selection = undefined;
       if (event.messageType !== "user") return;
       const { pending, repair } = analytics.getState();
       const originalQuestion = pending?.originalQuestion ?? repair?.originalQuestion ?? event.prompt;
-      const chosen = process.env.ANALYTICS_FEW_SHOT === "0" ? [] : chooseExamples(originalQuestion, allowedExamples);
       tracing.setContext({
         originalQuestion,
         authorizedCandidates: mentionedMetrics(originalQuestion, authorized).map(metricCandidate),
-        fewShotIds: chosen.map(({ id }) => id),
+        fewShotMode: mode,
       });
-      const examplesText = chosen.length ? "\n业务查询示例（只参考字段）\n" + JSON.stringify(chosen.map(({ turns }) =>
-        turns.map(({ question, query }) => ({ question, query })))) : "";
       event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")
-        + "\n" + instructions + examplesText;
+        + "\n" + instructions;
+    });
+    pi.on("context_with_system", async ({ messages }) => {
+      const context = analytics.getExampleContext();
+      const system = messages[0];
+      if (!context || system?.role !== "system" || mode === "off") return;
+      const contextKey = JSON.stringify(context);
+      if (selection?.contextKey !== contextKey) {
+        const eligible = allowedExamples.filter(({ turns }) =>
+          turns.every(({ query }) => !query.metric || query.metric === context.metric));
+        const { chosen, recalled, source } = await retrieveExamples(mode, context.question, eligible, lookup);
+        tracing.setContext({ fewShotRecalledIds: recalled, fewShotSource: source });
+        selection = { contextKey, chosen };
+      }
+      const { chosen } = selection;
+      if (!chosen.length) return;
+      const examplesText = "\n业务查询示例（只参考字段）\n" + JSON.stringify(chosen.map(({ turns }) =>
+        turns.map(({ question, query }) => ({ question, query }))));
+      tracing.setContext({ fewShotIds: chosen.map(({ id }) => id) });
+      return { messages: [{ ...system, sections: { ...system.sections, analyticsExamples: examplesText } }, ...messages.slice(1)] };
     });
   }
 }

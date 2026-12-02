@@ -10,6 +10,9 @@ const date = Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" });
 const direction = Type.Union([Type.Literal("asc"), Type.Literal("desc")]);
 const timeInput = Type.Union([
   Type.Object({ month: Type.String({ pattern: "^(last|\\d{4}-\\d{2})$" }) }, { additionalProperties: false }),
+  Type.Object({ quarter: Type.Literal("last") }, { additionalProperties: false }),
+  Type.Object({ year: Type.String({ pattern: "^\\d{4}$" }),
+    basis: Type.Optional(Type.Union([Type.Literal("calendar"), Type.Literal("fiscal")])) }, { additionalProperties: false }),
   Type.Object({ start: date, endExclusive: date }, { additionalProperties: false }),
 ]);
 const queryFields = {
@@ -26,6 +29,7 @@ const queryFields = {
 };
 const salesQueryFields = {
   ...queryFields,
+  product: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "用户原话中的商品名称。应用在口径确认后检索，不能与 productId 一起提交。" })),
   productId: Type.Optional(Type.Union([text, Type.Null()], { description: "已确认的商品 ID，全部商品传 null。" })),
   region: Type.Optional(Type.Union([text, Type.Null()], { description: "销售区域使用用户提到的名称或目录 ID，清空传 null。" })),
 };
@@ -212,7 +216,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     description: "按用户原问题提交完整查询草稿，程序确认歧义并生成可选项；等待用户下一条消息。",
     parameters: Type.Object({
       ...(sales ? salesQueryFields : queryFields),
-      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time"), Type.Literal("granularity"), Type.Literal("region")]),
+      field: Type.Union([Type.Literal("metric"), Type.Literal("customer"), Type.Literal("time"), Type.Literal("granularity"), Type.Literal("region"), Type.Literal("product")]),
     }, { additionalProperties: false }),
     async execute(_id, { field, ...draft }, signal) {
       return finish(await analytics.ask(draft, field, signal));

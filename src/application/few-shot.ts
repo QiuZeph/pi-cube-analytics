@@ -39,3 +39,46 @@ export function chooseExamples(question: string, examples: readonly Example[], l
   }
   return [...selected.values()];
 }
+
+export type FewShotMode = "off" | "keyword" | "vector";
+export type VectorExampleLookup = (question: string, allowedIds: readonly string[]) => Promise<readonly string[]>;
+
+export function fewShotMode(value: string | undefined): FewShotMode {
+  switch (value) {
+    case "0":
+    case "off": return "off";
+    case "1":
+    case "keyword":
+    case undefined: return "keyword";
+    case "vector": return "vector";
+    default: throw new Error("ANALYTICS_FEW_SHOT 只能为 off、keyword 或 vector。");
+  }
+}
+
+export async function retrieveExamples(
+  mode: FewShotMode, question: string, examples: readonly Example[], vectorLookup?: VectorExampleLookup,
+) {
+  if (mode === "off" || !examples.length) return { chosen: [], recalled: [], source: mode };
+  if (mode === "vector") {
+    try {
+      if (!vectorLookup) throw new Error("Few-shot 向量检索未配置");
+      const byId = new Map(examples.map(example => [example.id, example]));
+      const recalled = [...new Set(await vectorLookup(question, [...byId.keys()]))].filter(id => byId.has(id));
+      const patterns = new Set<Example["pattern"]>();
+      const chosen: Example[] = [];
+      for (const id of recalled) {
+        const example = byId.get(id)!;
+        if (patterns.has(example.pattern)) continue;
+        chosen.push(example);
+        patterns.add(example.pattern);
+        if (chosen.length === 3) break;
+      }
+      return { chosen, recalled, source: mode };
+    } catch {
+      const chosen = chooseExamples(question, examples);
+      return { chosen, recalled: chosen.map(({ id }) => id), source: "keyword_fallback" };
+    }
+  }
+  const chosen = chooseExamples(question, examples);
+  return { chosen, recalled: chosen.map(({ id }) => id), source: mode };
+}

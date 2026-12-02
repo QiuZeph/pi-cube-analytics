@@ -6,7 +6,7 @@ import type { QueryReceipt } from "../../application/analytics-data.ts";
 
 const toolNames = new Set(["cube_search", "cube_ask", "cube_query"]);
 type Candidate = { id: string; label?: string; title?: string };
-type TraceContext = { originalQuestion?: string; authorizedCandidates?: readonly Candidate[]; fewShotIds?: readonly string[] };
+type TraceContext = { originalQuestion?: string; authorizedCandidates?: readonly Candidate[]; fewShotIds?: readonly string[]; fewShotRecalledIds?: readonly string[]; fewShotMode?: string; fewShotSource?: string };
 type LoggedQuery = Omit<QueryReceipt, "scope"> & { scope: ReturnType<typeof scopeOf> };
 type Fields = Record<string, unknown>;
 
@@ -80,7 +80,7 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
     return {
       traceId: randomUUID(), timestamp: new Date().toISOString(), started: performance.now(),
       catalogVersion, question, originalQuestion: question,
-      authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[],
+      authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[], fewShotRecalledIds: [] as string[], fewShotMode: undefined as string | undefined, fewShotSource: undefined as string | undefined,
       queries: [] as LoggedQuery[], tools: [] as Fields[], modelTurns: [] as Fields[],
       turnIndex: undefined as number | undefined,
       scopeByCallId: new Map<string, ReturnType<typeof scopeOf>>(),
@@ -137,11 +137,14 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
   });
 
   return {
-    setContext({ originalQuestion, authorizedCandidates, fewShotIds }: TraceContext) {
+    setContext({ originalQuestion, authorizedCandidates, fewShotIds, fewShotRecalledIds, fewShotMode, fewShotSource }: TraceContext) {
       if (!current) return;
       if (originalQuestion !== undefined) current.originalQuestion = originalQuestion;
       if (authorizedCandidates) current.authorizedCandidates = candidatesOf(authorizedCandidates) ?? [];
-      if (fewShotIds) current.fewShotIds = [...fewShotIds];
+      if (fewShotIds) current.fewShotIds = [...new Set([...current.fewShotIds, ...fewShotIds])];
+      if (fewShotRecalledIds) current.fewShotRecalledIds = [...new Set([...current.fewShotRecalledIds, ...fewShotRecalledIds])];
+      if (fewShotMode) current.fewShotMode = fewShotMode;
+      if (fewShotSource) current.fewShotSource = fewShotSource;
     },
     recordQuery({ requestId, step, scope, durationMs, status, rowCount, errorCode }: QueryReceipt) {
       current?.queries.push({ requestId, step, scope: scopeOf(scope), durationMs, status, rowCount, errorCode });

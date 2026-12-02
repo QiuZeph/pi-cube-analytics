@@ -12,6 +12,7 @@ const clarificationMessages = {
   metric: "请选择指标口径，可回复编号或名称。",
   customer: "请选择客户，可回复编号或名称。",
   region: "请选择区域，可回复编号或名称。",
+  product: "请核对商品名称，或回复候选编号或商品 ID。",
   time: "请补充时间范围，月份可用 YYYY-MM。",
   granularity: "请选择时间粒度，可回复编号或名称。",
   query: "请核对恢复的查询条件，回复「确认执行」继续。",
@@ -97,7 +98,8 @@ export function publishOutcome(outcome: Outcome, bufferedText = "") {
       const candidates: CatalogOption[] = outcome.kind === "clarification" ? outcome.options : outcome.candidates;
       if (field === "catalog" && !candidates.length) return hostError("NO_MATCH");
       return {
-        type: "clarification" as const, field, message: clarificationMessages[field],
+        type: "clarification" as const, field, message: field === "time" && candidates.length
+          ? "请选择时间口径，可回复编号或名称。" : clarificationMessages[field],
         options: candidates.map(({ id, label, title }) => ({ id, label: label ?? title ?? id })),
         scope: outcome.kind === "clarification" && outcome.scope ? scopeOf(outcome.scope) : undefined,
       };

@@ -3,12 +3,13 @@ import type { AnalyticsCatalog, DimensionValue, Metric } from "../domain/analyti
 import {
   maxRows, maxSalesDays, normalize, QueryAborted, QueryError, resolveRange, salesTurnTimeoutMs,
   type QueryPatch, type QueryState, type RepairField, type SalesPlan, type ServerCancellation,
+  type YearCalendar,
 } from "../domain/query-state.ts";
 import type { AnalyticsData, AnalyticsTable, QueryReceipt, RequestOptions } from "./analytics-data.ts";
 import type { AnalyticsIdentity } from "./access-scope.ts";
 import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate } from "./catalog-search.ts";
 
-type Field = "metric" | "customer" | "region" | "time" | "granularity" | "query";
+type Field = "metric" | "customer" | "region" | "product" | "time" | "granularity" | "query";
 type AskField = Exclude<Field, "query">;
 type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[]; scope?: QueryState };
 type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
@@ -45,6 +46,7 @@ type Turn = {
   resumed?: QueryPatch;
   confirmedMetric?: string;
   confirmedRegion?: string;
+  confirmedYearCalendar?: YearCalendar;
   originalQuestion?: string;
   verifyScope?: boolean;
   repairField?: RepairField;
@@ -70,7 +72,11 @@ type Dependencies = {
 };
 
 const cancelled: Cancelled = { kind: "cancelled", message: "已取消本轮查询。" };
-const fieldNames = { metric: "指标口径", customer: "客户", region: "区域", time: "时间范围", granularity: "时间粒度" };
+const fieldNames = { metric: "指标口径", customer: "客户", region: "区域", product: "商品", time: "时间范围", granularity: "时间粒度" };
+const yearChoices = [
+  { id: "calendar", label: "自然年", aliases: ["公历年"] },
+  { id: "fiscal", label: "财年", aliases: ["财政年度", "会计年度"] },
+] as const;
 const granularityLabels: Record<string, string> = {
   second: "秒", minute: "分钟", hour: "小时", day: "天", week: "周", month: "月", quarter: "季度", year: "年",
 };
@@ -188,14 +194,36 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       return;
     }
     const { field, options } = pending.clarification;
-    const selected = selectedOption(text, options);
+    const discountAnswer = field === "metric" && /^(?:(?:查|看|用|选)\s*)?(?:扣完|扣除|减去)(?:了)?折扣(?:之后|以后|后)?(?:的)?$/u.test(normalize(text));
+    const selected = selectedOption(text, options) ?? (discountAnswer ? options.find(({ id }) => id === "net_revenue") : undefined);
     if (selected && field !== "time") {
-      if (pending.draft) turn.resumed = field === "query" ? pending.draft : { ...pending.draft, [field]: selected.id };
+      if (pending.draft) {
+        turn.resumed = field === "query" ? pending.draft : field === "product"
+          ? { ...pending.draft, product: undefined, productId: selected.id }
+          : { ...pending.draft, [field]: selected.id };
+      }
       turn.confirmedMetric = field === "metric" ? selected.id : turn.resumed?.metric;
       if (field === "region") turn.confirmedRegion = selected.id;
       turn.originalQuestion = pending.originalQuestion;
       turn.verifyScope = field !== "query" && (pending.verifyScope || !pending.draft);
       state = { ...state, pending: undefined };
+    } else if (field === "time" && pending.draft?.time && "year" in pending.draft.time
+      && (selected?.id === "calendar" || selected?.id === "fiscal")) {
+      turn.confirmedYearCalendar = selected.id;
+      turn.resumed = { ...pending.draft, time: { year: pending.draft.time.year, basis: selected.id } };
+      turn.confirmedMetric = pending.draft.metric;
+      turn.originalQuestion = pending.originalQuestion;
+      turn.verifyScope = pending.verifyScope;
+      state = { ...state, pending: undefined };
+    } else if (field === "product" && !options.length && pending.draft && !isNewQuestion(text)) {
+      const term = text.trim();
+      if (term && term.length <= 120) {
+        turn.resumed = { ...pending.draft, product: term, productId: undefined };
+        turn.confirmedMetric = pending.draft.metric;
+        turn.originalQuestion = pending.originalQuestion;
+        turn.verifyScope = pending.verifyScope;
+        state = { ...state, pending: undefined };
+      }
     } else if (field === "time" && !options.length && pending.draft) {
       const date = normalize(text).match(/^(\d{4})[年-](\d{1,2})月?$/u);
       if (date) {
@@ -359,8 +387,23 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         throw new QueryError("INVALID_INPUT", "按下单时间分组需选择粒度：" + allowed.join("、"), "granularity");
       }
     }
-    const time = patch.time === null ? undefined
-      : patch.time ? resolveRange(patch.time, now(), catalog.timezone) : base?.time;
+    let timeInput = patch.time;
+    if (timeInput && "year" in timeInput) {
+      const calendars = metric.yearCalendars ?? ["calendar"];
+      const question = normalize(turn.originalQuestion ?? turn.text);
+      const namesFiscal = /财年|财政年度|会计年度/u.test(question);
+      const namesCalendar = /自然年|公历年/u.test(question);
+      const namedBasis = namesFiscal === namesCalendar ? undefined : namesFiscal ? "fiscal" : "calendar";
+      const basis = turn.confirmedYearCalendar ?? namedBasis ?? (structured ? timeInput.basis : undefined);
+      if (!basis && calendars.length > 1) return { ...clarify("time", yearChoices.map(({ id, label, aliases }) => ({ id, label, aliases: [...aliases] }))), resolvedMetric: metric.id };
+      const resolvedBasis = basis ?? (turn.text ? calendars[0] : timeInput.basis ?? calendars[0]);
+      if (!calendars.includes(resolvedBasis)) {
+        throw new QueryError("INVALID_INPUT", resolvedBasis === "fiscal" ? "此指标未配置财年，请提供具体起止日期。" : "此指标不支持自然年，请提供具体起止日期。", "time");
+      }
+      timeInput = { ...timeInput, basis: resolvedBasis };
+    }
+    const time = timeInput === null ? undefined
+      : timeInput ? resolveRange(timeInput, now(), catalog.timezone, metric.fiscalYearStartMonth) : base?.time;
     if (time && !metric.allowedFilters.includes("order_date")) {
       throw new QueryError("INVALID_INPUT", "此指标不支持下单时间筛选", "time");
     }
@@ -373,12 +416,31 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     if (region && (!metric.allowedFilters.includes("region") || !regions.some(({ id }) => id === region))) {
       throw new QueryError("INVALID_INPUT", "此指标或目录未开放该区域筛选。", "region");
     }
-    const productId = patch.productId === null ? undefined : patch.productId ?? base?.productId;
-    if (productId !== undefined) {
+    let productId = patch.productId === null ? undefined : patch.productId ?? base?.productId;
+    if (patch.product !== undefined || productId !== undefined) {
       if (!metric.allowedFilters.includes("product")) throw new QueryError("INVALID_INPUT", "此指标不支持商品筛选", "productId");
-      if (typeof productId !== "string" || !productId.trim() || productId !== productId.trim() || productId.length > 120) {
+      if (productId !== undefined && (typeof productId !== "string" || !productId.trim() || productId !== productId.trim() || productId.length > 120)) {
         throw new QueryError("INVALID_INPUT", "请提供有效的商品 ID", "productId");
       }
+    }
+    if (patch.product !== undefined) {
+      const term = normalize(patch.product);
+      if (!term || term.length > 120 || patch.productId !== undefined
+        || ![turn.text, turn.originalQuestion].some((question) => question && normalize(question).includes(term))) {
+        throw new QueryError("INVALID_INPUT", "请提交用户原话中的商品名称，或仅提交已确认的商品 ID。", "product");
+      }
+      const result = lookupCatalog ? await lookupCatalog(term, "product", metric.id, options.signal) : undefined;
+      if (result?.kind === "error") throw new QueryError("CUBE_UNAVAILABLE", result.message, "product");
+      options.signal.throwIfAborted();
+      if (result?.kind === "cancelled") throw new QueryError("CUBE_UNAVAILABLE", result.message, "product");
+      if (!result && !lookupValues) throw new QueryError("CUBE_UNAVAILABLE", "商品名称检索暂不可用，请提供商品 ID。", "product");
+      const matches = result?.candidates ?? await lookupValues!("product", term, undefined, options.signal);
+      const candidates = matches.flatMap((item) => "label" in item ? [item] : []);
+      if (candidates.length !== 1) {
+        const choices = candidates.map((item) => ({ ...item, label: item.label + "（" + item.id + "）" }));
+        return { ...clarify("product", choices), resolvedMetric: metric.id };
+      }
+      productId = candidates[0].id;
     }
     const limit = patch.limit ?? base?.limit ?? 20;
     if (!Number.isInteger(limit) || limit < 1 || limit > maxRows) {
@@ -605,6 +667,14 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     beginTurn,
     needsMetricClarification,
     deferMetricClarification,
+    getExampleContext() {
+      if (state.pending || turn.cancelled || salesQuestionError(turn)) return undefined;
+      const choices = metricChoices();
+      const metric = turn.confirmedMetric ?? (choices.length === 1 ? choices[0].id : undefined);
+      return metric && authorized.some(({ id }) => id === metric)
+        ? { metric, question: turn.originalQuestion ?? turn.text }
+        : undefined;
+    },
     getState: () => structuredClone(state),
     restore(saved?: AnalyticsState) {
       turn = { text: "", requests: 0, errors: 0, startedAt: performance.now() };
@@ -635,7 +705,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
           const active = turn;
           const result = await lookupCatalog(term, kind, undefined, signal);
           if (turn !== active || active.cancelled || signal.aborted) return cancelled;
-          if (result.kind === "candidates" && result.ambiguous && !active.searchChoices) {
+          if (result.kind === "candidates" && !active.searchChoices) {
             active.searchChoices = authorized.filter(({ id }) => result.candidates.some((candidate) => candidate.id === id));
           }
           return result;

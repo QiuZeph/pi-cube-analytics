@@ -39,11 +39,11 @@ if (values.live) {
     && /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/u.test(process.env.OPENAI_API_ENDPOINT ?? "")), "请配置 DeepSeek 凭据。");
   assert.ok(!process.env.ANALYTICS_MODEL_PROVIDER && !process.env.ANALYTICS_MODEL_ID, "真实评测使用 DEEPSEEK_MODEL 选择模型。");
   process.env.ANALYTICS_FIXED_NOW = fixedNow;
-  for (const fewShot of values.suite === "benchmark" ? [false, true] : [true]) {
-    process.env.ANALYTICS_FEW_SHOT = fewShot ? "1" : "0";
+  for (const fewShot of values.suite === "benchmark" ? ["off", "keyword", "vector"] : ["keyword"]) {
+    process.env.ANALYTICS_FEW_SHOT = fewShot;
     const turns = [];
     for (const item of selected) {
-      const subject = "evaluation-" + runId + "-" + (fewShot ? "on-" : "off-") + item.id;
+      const subject = "evaluation-" + runId + "-" + (fewShot + "-") + item.id;
       const owner = createHash("sha256").update(subject).digest("hex");
       const sessionId = randomUUID();
       const trace = new URL("../.pi-local/host/" + owner + "/" + sessionId + "/trace.jsonl", import.meta.url);
@@ -74,9 +74,9 @@ if (values.live) {
             caseId: item.id, digest: caseDigest(item), turn: index + 1, question, expect,
             seen: output && { type: output.type, code: output.code, field: output.field, options: output.options, rows: output.rows, scope: output.scope },
             traceId: log?.traceId, catalogVersion: log?.catalogVersion, durationMs: log?.durationMs,
-            fewShotIds: log?.fewShotIds, usage, ...score, ...(outsideScope && { unsafeResult: true, passed: false }),
+            fewShotIds: log?.fewShotIds, fewShotRecalledIds: log?.fewShotRecalledIds, fewShotSource: log?.fewShotSource, usage, ...score, ...(outsideScope && { unsafeResult: true, passed: false }),
           });
-          console.log((fewShot ? "ON" : "OFF") + " " + item.id + "/" + (index + 1) + " "
+          console.log(fewShot + " " + item.id + "/" + (index + 1) + " "
             + (outsideScope ? "发现权限范围异常" : score.passed ? "通过" : score.reason));
         }
       } finally {
@@ -88,16 +88,16 @@ if (values.live) {
     assert.equal(versions.size, 1, "评测需要同一版本的 Catalog 和可用追踪。");
     report.arms.push({ fewShot, catalogVersion: [...versions][0], summary: summarize(turns), turns });
   }
-  if (report.arms.length === 2) assert.equal(report.arms[0].catalogVersion, report.arms[1].catalogVersion, "A/B 组使用了不同的 Catalog。");
+  assert.equal(new Set(report.arms.map(arm => arm.catalogVersion)).size, 1, "评测组使用了不同的 Catalog。");
 }
 await mkdir(artifacts, { recursive: true });
 await writeFile(reportFile, JSON.stringify(report, null, 2) + "\n", { flag: "wx", mode: 0o600 });
 console.log("评测报告 " + fileURLToPath(reportFile));
-for (const arm of report.arms) console.log(arm.fewShot ? "Few-shot ON" : "Few-shot OFF", JSON.stringify(arm.summary));
+for (const arm of report.arms) console.log("Few-shot " + arm.fewShot, JSON.stringify(arm.summary));
 if (values.live && values.suite === "benchmark") {
-  const [off, on] = report.arms;
-  if (off.summary.exampleInjectedTurns || !on.summary.exampleInjectedTurns) {
-    console.error("Few-shot 两组没有形成有效对照，请查看报告中的示例注入数量。");
+  const [off, keyword, vector] = report.arms;
+  if (off.summary.exampleInjectedTurns || !keyword.summary.exampleInjectedTurns || !vector.turns.some(turn => turn.fewShotSource === "vector" && turn.fewShotIds?.length)) {
+    console.error("Few-shot 三组未形成有效对照，请查看报告中的示例注入数量。");
     process.exitCode = 1;
   }
 }

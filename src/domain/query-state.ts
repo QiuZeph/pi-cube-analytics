@@ -1,5 +1,7 @@
 export type DateRange = { start: string; endExclusive: string };
-export type TimeInput = DateRange | { month: string };
+export type YearCalendar = "calendar" | "fiscal";
+export type TimeInput = DateRange | { month: string } | { quarter: "last" }
+  | { year: string; basis?: YearCalendar };
 export type Sort = { field: string; direction: "asc" | "desc" };
 export type QueryPatch = {
   mode: "new" | "followup";
@@ -8,6 +10,7 @@ export type QueryPatch = {
   customer?: string | null;
   region?: string | null;
   productId?: string | null;
+  product?: string;
   time?: TimeInput | null;
   granularity?: string | null;
   sort?: Sort | null;
@@ -72,7 +75,24 @@ function isDate(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function resolveRange(time: TimeInput, now: Date, timezone: string): DateRange {
+export function resolveRange(time: TimeInput, now: Date, timezone: string, fiscalYearStartMonth?: number): DateRange {
+  if ("year" in time) {
+    if (!/^\d{4}$/u.test(time.year) || time.year >= "9999") throw new QueryError("INVALID_INPUT", "年份请使用 YYYY", "time");
+    const month = time.basis === "fiscal" ? fiscalYearStartMonth : 1;
+    if (!month) throw new QueryError("INVALID_INPUT", "此指标未配置财年，请提供具体起止日期。", "time");
+    const start = time.year + "-" + String(month).padStart(2, "0") + "-01";
+    const date = new Date(start + "T00:00:00Z");
+    date.setUTCFullYear(date.getUTCFullYear() + 1);
+    return { start, endExclusive: date.toISOString().slice(0, 10) };
+  }
+  if ("quarter" in time) {
+    const current = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit" }).format(now);
+    const date = new Date(current + "-01T00:00:00Z");
+    date.setUTCMonth(Math.floor(date.getUTCMonth() / 3) * 3);
+    const endExclusive = date.toISOString().slice(0, 10);
+    date.setUTCMonth(date.getUTCMonth() - 3);
+    return { start: date.toISOString().slice(0, 10), endExclusive };
+  }
   if ("month" in time) {
     const current = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit" }).format(now);
     const month = time.month === "last" ? current : time.month;

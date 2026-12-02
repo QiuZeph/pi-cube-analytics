@@ -8,6 +8,8 @@ const text = z.string().trim().min(1).max(120);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 const time = z.union([
   z.strictObject({ month: z.string().regex(/^(last|\d{4}-\d{2})$/u) }),
+  z.strictObject({ quarter: z.literal("last") }),
+  z.strictObject({ year: z.string().regex(/^\d{4}$/u), basis: z.enum(["calendar", "fiscal"]).optional() }),
   z.strictObject({ start: date, endExclusive: date }),
 ]);
 const queryInput = z.strictObject({

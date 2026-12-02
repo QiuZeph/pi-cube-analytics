@@ -29,6 +29,8 @@ const metricSchema = Type.Object({
   member: nonBlank,
   aliases: requiredStrings,
   unit: nonBlank,
+  yearCalendars: Type.Optional(Type.Array(Type.Union([Type.Literal("calendar"), Type.Literal("fiscal")]), { minItems: 1, uniqueItems: true })),
+  fiscalYearStartMonth: Type.Optional(Type.Integer({ minimum: 1, maximum: 12 })),
   allowedGroupBy: distinctStrings,
   allowedFilters: distinctStrings,
   requiredFilters: distinctStrings,
@@ -111,6 +113,9 @@ export function buildCatalog(config: unknown, metadata: unknown) {
   }
 
   const metrics = config.metrics.map((metric) => {
+    if (Boolean(metric.yearCalendars?.includes("fiscal")) !== (metric.fiscalYearStartMonth !== undefined)) {
+      throw new Error("Catalog 指标的财年口径与起始月份必须同时配置：" + metric.id);
+    }
     const member = requireMember(measures, metric.member, "number");
     if (!member.title?.trim() || !member.description?.trim()) {
       throw new Error("Cube 指标缺少标题或口径：" + metric.member);

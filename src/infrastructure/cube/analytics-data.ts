@@ -21,8 +21,8 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
   const catalog: AnalyticsCatalog = {
     version: snapshot.version,
     timezone: snapshot.timezone,
-    metrics: snapshot.metrics.map(({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags }) =>
-      ({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags })),
+    metrics: snapshot.metrics.map(({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags, yearCalendars, fiscalYearStartMonth }) =>
+      ({ id, title, definition, aliases, unit, allowedGroupBy, allowedFilters, requiredFilters, accessTags, yearCalendars, fiscalYearStartMonth })),
     dimensions: snapshot.dimensions.map(({ id, title, aliases, granularities, values }) => ({
       id, title, aliases, granularities, ...(values ? { values } : {}),
     })),
