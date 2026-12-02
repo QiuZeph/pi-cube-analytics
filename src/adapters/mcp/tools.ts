@@ -44,26 +44,31 @@ function reply(result: { kind: string }): CallToolResult {
   };
 }
 
-type Options = { requestSignal?: AbortSignal; localPiClient?: boolean; scopes?: ReadonlySet<string> };
+type Options = { requestSignal?: AbortSignal; localPiClient?: boolean; scopes?: ReadonlySet<string>;
+  onResult?: (tool: string, result: { kind: string; code?: string; requestId?: string }) => void };
 
-export function createSalesMcp(createApp: () => Analytics | Promise<Analytics>, { requestSignal, localPiClient = false, scopes }: Options = {}) {
+export function createSalesMcp(createApp: () => Analytics | Promise<Analytics>, { requestSignal, localPiClient = false, scopes, onResult }: Options = {}) {
   const server = new McpServer({ name: "pi-cube-analytics", version: "1.0.0" });
   const signalFor = (signal: AbortSignal) => requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
 
   const canUse = (name: string) => !scopes || scopes.has(toolScopes.get(name) ?? "");
+  function complete(tool: string, result: { kind: string; code?: string; requestId?: string }) {
+    onResult?.(tool, result);
+    return reply(result);
+  }
 
   if (canUse("cube_search")) server.registerTool("cube_search", {
     description: "按名称或别名查找当前身份可用的销售指标。",
     inputSchema: z.strictObject({ term: text }),
     annotations: readOnly,
-  }, async ({ term }, { signal }) => reply(await (await createApp()).search(term, "metric", undefined, signalFor(signal))));
+  }, async ({ term }, { signal }) => complete("cube_search", await (await createApp()).search(term, "metric", undefined, signalFor(signal))));
 
   if (canUse("cube_dimensions")) server.registerTool("cube_dimensions", {
     description: "列出指定指标的维度。可按名称或别名搜索维度，或按名称查找商品和授权区域。",
     inputSchema: z.strictObject({ metric: text, term: text.optional(), kind: z.enum(["dimension", "region", "product"]).optional() }),
     annotations: readOnly,
   }, async ({ metric, term = "", kind = "dimension" }, { signal }) =>
-    reply(await (await createApp()).search(term, kind, metric, signalFor(signal))));
+    complete("cube_dimensions", await (await createApp()).search(term, kind, metric, signalFor(signal))));
 
   if (canUse("cube_query")) server.registerTool("cube_query", {
     description: "执行一条完整的销售查询。time.endExclusive 不包含结束日，金额以字符串返回。",
@@ -74,9 +79,9 @@ export function createSalesMcp(createApp: () => Analytics | Promise<Analytics>, 
     // Only the in-process Pi adapter may carry its trace ID to Cube.
     const traceId = localPiClient ? z.uuid().safeParse(_meta?.["analytics/requestId"]).data : undefined;
     const result = await app.queryStructured(input, signalFor(signal), traceId);
-    if (result.kind !== "result" || localPiClient) return reply(result);
+    if (result.kind !== "result" || localPiClient) return complete("cube_query", result);
     const { query: _query, ...businessResult } = result;
-    return reply(businessResult);
+    return complete("cube_query", businessResult);
   });
 
   return server;

@@ -16,8 +16,9 @@ const users = ["east", "south", "unlicensed"].map((subject) => ({
 }));
 const input = { metric: "gross_revenue", time: { month: "2026-10" }, groupBy: ["region"] };
 
-async function start(t, load) {
+async function start(t, load, recordTrace) {
   const server = createMcpHttpServer({
+    recordTrace,
     auth: createLocalAuth(JSON.stringify(users)),
     createApp(identity) {
       const snapshot = {
@@ -46,6 +47,26 @@ async function start(t, load) {
   }
   return { url, connect };
 }
+
+test("external MCP traces include outcomes and request IDs without request data", async t => {
+  const traces = [];
+  const { url, connect } = await start(t, async () => [{ "sales_gross.gross_revenue": "12.34" }], trace => traces.push(trace));
+  const east = await connect(users[0]);
+  const result = await east.callTool({ name: "cube_query", arguments: input });
+  assert.equal(result.structuredContent.kind, "result");
+  const denied = await fetch(url, { method: "POST" });
+  assert.equal(denied.status, 401);
+  const deniedId = denied.headers.get("x-trace-id");
+  await denied.arrayBuffer();
+  assert.ok(deniedId);
+  assert.equal(traces.length, 2);
+  const success = traces.find(trace => trace.outcome === "result");
+  assert.equal(success.source, "mcp");
+  assert.equal(success.queries[0].requestId, result.structuredContent.requestId);
+  assert.equal(traces.find(trace => trace.traceId === deniedId).httpStatus, 401);
+  assert.ok(!JSON.stringify(traces).includes(users[0].token));
+  assert.ok(!JSON.stringify(traces).includes("12.34"));
+});
 
 test("MCP discovers read-only tools, restricts dimensions and returns structured query results per identity", async (t) => {
   const calls = [];

@@ -6,6 +6,7 @@ import { buildRuntimeReport, parseTraces } from "./monitoring/runtime.mjs";
 
 const { values } = parseArgs({ options: {
   traces: { type: "string", multiple: true },
+  source: { type: "string" },
   since: { type: "string" }, until: { type: "string" },
   "max-p95-ms": { type: "string", default: "10000" },
   "min-success-rate": { type: "string", default: "0.95" },
@@ -13,6 +14,7 @@ const { values } = parseArgs({ options: {
 const end = values.until ?? new Date().toISOString();
 const start = values.since ?? new Date(Date.parse(end) - 86_400_000).toISOString();
 const root = fileURLToPath(new URL("../.pi-local/", import.meta.url));
+if (values.source && !["pi", "mcp"].includes(values.source)) throw new Error("--source 必须为 pi 或 mcp");
 
 async function scan(path) {
   const entries = await readdir(path, { recursive: true, withFileTypes: true }).catch(error => {
@@ -26,6 +28,7 @@ async function scan(path) {
 const sources = values.traces ?? [
   ...await scan(join(root, "host")),
   join(root, "sales", "traces.jsonl"),
+  process.env.ANALYTICS_MCP_TRACE_PATH ?? join(root, "mcp", "traces.jsonl"),
 ];
 const traces = [];
 let invalidLines = 0;
@@ -42,9 +45,10 @@ for (const path of sources) {
   traces.push(...parsed.traces);
   invalidLines += parsed.invalidLines;
 }
-const report = buildRuntimeReport(traces, {
+const selected = values.source ? traces.filter(trace => (trace.source ?? "pi") === values.source) : traces;
+const report = buildRuntimeReport(selected, {
   since: start, until: end,
   maxP95Ms: Number(values["max-p95-ms"]), minSuccessRate: Number(values["min-success-rate"]),
 });
-console.log(JSON.stringify({ ...report, filesRead, invalidLines }, null, 2));
+console.log(JSON.stringify({ ...report, source: values.source ?? "all", filesRead, invalidLines }, null, 2));
 if (report.alerts.length) process.exitCode = 1;

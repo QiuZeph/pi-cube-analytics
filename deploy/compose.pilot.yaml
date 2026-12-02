@@ -75,6 +75,7 @@ services:
       ANALYTICS_MCP_DIRECTORY: ${ANALYTICS_MCP_DIRECTORY:-}
     volumes:
       - catalog-data:/app/catalog:ro
+      - mcp-state:/app/.pi-local
     networks: [edge, cube-api]
     depends_on:
       catalog-init:
@@ -110,6 +111,7 @@ networks:
   edge:
 
 volumes:
+  mcp-state:
   catalog-data:
   agent-state:
   gateway-data:

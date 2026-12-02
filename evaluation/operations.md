@@ -11,7 +11,15 @@ node scripts/monitor-sales.mjs --traces .pi-local/sales/traces.jsonl --since 202
 
 成功率以结果和有效澄清为分子，以窗口内全部已追踪回合为分母。业务拒绝记作错误，取消和无法从追踪识别结果的回合单列。P95 按最近秩法统计整个回合耗时，包含失败与取消。空窗口的 P95 和成功率显示为 `null`。
 
-报告包含 Cube 瞬时故障重试与继续等待次数、结果缓存的命中、未命中、缺数据批次旁路和读写故障，以及值检索快照与 Few-shot 关键词降级次数。旧追踪缺少部分事件，未配置 Redis 的查询也没有缓存事件。事件统计涵盖 Pi CLI 和由 Pi 执行的问数回合，直接 MCP 客户端请求不经过这一追踪。
+报告包含 Cube 瞬时故障重试与继续等待次数、结果缓存的命中、未命中、缺数据批次旁路和读写故障，以及值检索快照与 Few-shot 关键词降级次数。旧追踪缺少部分事件，未配置 Redis 的查询也没有缓存事件。
+
+独立 MCP 服务默认把工具请求和 HTTP 拒绝保存到 `.pi-local/mcp/traces.jsonl`。可通过 `ANALYTICS_MCP_TRACE_PATH` 指定文件。客户端从响应头 `X-Trace-Id` 取得追踪 ID，查数结果还保留可与 Cube 对照的请求号。追踪保存工具状态、HTTP 状态、错误代码和耗时；握手与健康检查不计入请求成功率。
+
+```powershell
+node scripts/monitor-sales.mjs --source mcp
+```
+
+试点部署把 MCP 追踪保存在独立数据卷。可用 `docker compose --env-file .env.pilot -f deploy/compose.yaml -f deploy/compose.pilot.yaml cp mcp:/app/.pi-local/mcp/traces.jsonl .pi-local/mcp-pilot.jsonl` 导出，再运行 `node scripts/monitor-sales.mjs --source mcp --traces .pi-local/mcp-pilot.jsonl`。
 
 默认 P95 大于 10 秒或成功率低于 95% 会生成告警并退出 1。可以由调度器定期执行脚本并采集标准输出的 JSON。告警的 `traceIds` 指向超时或非成功回合，可在原始 JSONL 中按 ID 查找，再用 `requestIds` 跟踪 Cube 请求。
 
