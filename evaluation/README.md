@@ -105,3 +105,5 @@ npm run eval:sales -- --suite regression --live --strict
 按月份发布缓存版本时，在销售数据提交并确认受影响月份后运行
 `node --env-file=.env scripts/publish-sales-months.mjs 前一批次 新批次 2026-10 2026-11`。
 日期更正需同时提供新旧月份。维表更新或来源只能提供整批编号时使用 all，或继续原批次发布。新批次号应唯一；调用方持久记录待发布事件并按提交顺序重试。首次从普通批次切换时所有结果刷新一次。缓存一致性从版本成功发布起算。
+
+本地销售写入方可安装 db/fixtures/005-sales-release.sql，在修改明细的同一 PostgreSQL 事务调用 sales_release.enqueue(前一批次, 新批次, 月份数组)。初始化时前一批次取当前 Redis 数据版本，批次 ID 全局唯一。数据和待发布事件一起提交或一起回滚。运行 node --env-file=.env scripts/drain-sales-releases.mjs 按顺序投递，投递成功才确认；Redis 暂停时保留事件，恢复后重跑。此脚本面向本地 Compose 环境。尚未投递的事件存在缓存延迟，由调度频率和故障恢复时间决定。
