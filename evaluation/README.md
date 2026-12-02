@@ -1,5 +1,21 @@
 # 销售评测与错误回流
 
+## 本地交付回归
+
+准备已发布的测试 Catalog、Milvus 和 Elasticsearch，并将 `CATALOG_MYSQL_URL` 指向独立的 `_test` 数据库。验收需要在测试库切换发布指针，已有生效发布会在测试结束后恢复。设置 `CATALOG_ELASTICSEARCH_URL`、`MILVUS_URL`，清除 `CATALOG_SEARCH_PREVIEW_RELEASE`。先启动普通查询环境，再启动单独的数据变更环境。
+
+```powershell
+$env:CUBE_PORT = "4402"
+docker compose --env-file .env -p pi-cube-cache-regression -f deploy/compose.yaml up -d --wait
+Get-Content -Raw db/fixtures/003-sales.sql | docker exec -i pi-cube-cache-regression-postgres-1 psql -U analytics_admin -d analytics -v ON_ERROR_STOP=1
+Remove-Item Env:CUBE_PORT
+$env:ANALYTICS_REDIS_PORT = "16390"
+docker compose -p pi-cube-cache-redis-regression -f deploy/compose.redis.yaml up -d --wait
+node --env-file=.env scripts/verify-delivery.mjs
+```
+
+验收依次检查双索引构建和回滚、Pi 与 MCP 排名和独立 SQL 对账、Redis 数据变更及撤权和断线回源、检索故障降级。报告存入 `.pi-local/delivery-*.json`，其中保留各项耗时和查数请求号。Pi 使用固定验收模型。
+
 ## Agent 请求预算与故障验收
 
 销售问数每轮最多调用八次工具，最多等待 30 秒，默认累计 Token 预算为 64,000。通过 `ANALYTICS_TURN_TOKEN_BUDGET` 配置预算。Pi 在模型报告实际用量后累计计数，达到预算即取消当前回合并拒绝进一步的工具调用。单次模型回复可以超过剩余预算。

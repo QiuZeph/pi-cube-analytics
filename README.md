@@ -8,6 +8,15 @@
 
 ## 开发进度
 
+销售域已跑通 Pi 终端、SDK/HTTP/SSE、RPC 和 MCP 结构化查询。Cube 按指标 View 生成 SQL，PostgreSQL 执行查询。MySQL 管理目录发布，Milvus 检索指标和维度语义，Elasticsearch 查商品与区域，Redis 缓存已授权的销售查询结果。模型使用 DeepSeek API。
+
+本地交付验收以同一道商品排名题对照 Pi、MCP 和独立 SQL，并串联双索引发布、目录回滚、缓存失效和依赖故障。真实模型、性能和权限的实测数据及环境限制集中记录在下列文件。
+
+- [项目逐字稿](./evaluation/PROJECT-WALKTHROUGH.md)
+- [评测与验收重跑](./evaluation/README.md)
+- [直接生成 SQL 对照](./evaluation/TEXT2SQL.md) · [澄清失败复盘](./evaluation/CLARIFICATION-REVIEW.md)
+- [PostgreSQL 与 Redis 性能对照](./db/SALES-PERFORMANCE.md) · [运行监控与评测看板](./evaluation/operations.md)
+
 已完成 Pi 启动验证、Cube 与 PostgreSQL 对账、终端问数和销售分析。终端支持指标搜索、口径澄清、真实查数、会话恢复、商品排名和两步查询。
 
 项目启动器为 Pi 指定自己的配置目录 `.pi-local/` 和问数提示词。发布包依赖固定在 Pi 1.7.0，同版本的官方源码用于读代码和调试。
