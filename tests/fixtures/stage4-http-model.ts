@@ -11,6 +11,12 @@ export default function stage4HttpModel(pi: ExtensionAPI) {
     const question = typeof user?.content === "string" ? user.content
       : user?.content.find((entry) => entry.type === "text")?.text;
     const month = question === "查询 2001 年 1 月销售额" ? "2001-01" : "2026-10";
+    if (question === "2026 年 10 月按销售总额从高到低列出授权区域内排名前五的商品。") {
+      return fauxAssistantMessage([fauxToolCall("cube_query", {
+        mode: "new", metric: "gross_revenue", time: { month }, groupBy: ["product"],
+        sort: { field: "gross_revenue", direction: "desc" }, limit: 5,
+      })], { stopReason: "toolUse" });
+    }
     if (question === "查 2026 年 10 月华东键的净收入") {
       const last = messages.at(-1);
       if (last?.role !== "toolResult" || last.toolName !== "cube_search") {

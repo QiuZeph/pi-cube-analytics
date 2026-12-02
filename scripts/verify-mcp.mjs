@@ -102,6 +102,11 @@ try {
       const confirmed = await ask("销售总额");
       const followup = await ask("改查全国");
       const piRequests = [];
+      const ranking = (await ask("2026 年 10 月按销售总额从高到低列出授权区域内排名前五的商品。"))
+        .find(({ type }) => type === "result");
+      assert.ok(ranking?.requestId && result.requestId);
+      assert.deepEqual(normalize(ranking.rows), normalize(result.rows));
+      assert.equal(ranking.catalogVersion, result.catalogVersion);
       for (const events of [confirmed, followup]) {
         const pi = events.find(({ type }) => type === "result");
         assert.deepEqual(pi?.rows, grouped.rows, JSON.stringify(events));
@@ -161,7 +166,8 @@ try {
         assert.equal(piKeyboardEvents.find(({ type }) => type === "error")?.code, "FORBIDDEN", JSON.stringify(piKeyboardEvents));
       }
       report.push({ region, rows: grouped.rows, postgres: expectedRows, catalogVersion: grouped.catalogVersion,
-        mcpRequestId: grouped.requestId, piRequests, clarification: clarification.field, deniedCode: "FORBIDDEN", productChecks });
+        mcpRequestId: grouped.requestId, piRequests, clarification: clarification.field, deniedCode: "FORBIDDEN", productChecks,
+        ranking: { rows: result.rows, piRequestId: ranking.requestId, mcpRequestId: result.requestId } });
       console.log("HTTP/SSE", region, "澄清、查数、追问与 MCP/PostgreSQL 对账通过，越区请求被拒绝。");
     } finally {
       await client.close();
