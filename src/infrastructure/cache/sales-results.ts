@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createClient } from "redis";
+import type { RuntimeEvent } from "../../application/runtime-events.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import type { createLocalCubeClient } from "../cube/client.ts";
 
@@ -10,6 +11,8 @@ type Settings = { scope: AnalyticsIdentity; release: string; versionKey: string;
 export function cacheCubeLoad(load: Load, cache: Cache, { scope, release, versionKey, ttl }: Settings): Load {
   return async (query, options) => {
     options?.signal?.throwIfAborted();
+    const record = (kind: Exclude<RuntimeEvent["kind"], "value_search_fallback">) =>
+      options?.onRuntimeEvent?.({ kind, requestId: options.requestId });
     let key: string | undefined;
     try {
       const batch = await cache.get(versionKey);
@@ -24,18 +27,26 @@ export function cacheCubeLoad(load: Load, cache: Cache, { scope, release, versio
           const rows: unknown = JSON.parse(cached);
           if (Array.isArray(rows) && rows.every(row => row && typeof row === "object" && !Array.isArray(row))) {
             options?.signal?.throwIfAborted();
+            record("cache_hit");
             return rows;
           }
         }
+        record("cache_miss");
+      } else {
+        record("cache_bypass");
       }
     } catch {
       options?.signal?.throwIfAborted();
+      record("cache_read_error");
     }
     const rows = await load(query, { ...options, fresh: true });
     options?.signal?.throwIfAborted();
     if (key) {
       try { await cache.set(key, JSON.stringify(rows), ttl); }
-      catch { /* A cache write failure does not discard a successful query. */ }
+      catch {
+        options?.signal?.throwIfAborted();
+        record("cache_write_error");
+      }
     }
     options?.signal?.throwIfAborted();
     return rows;

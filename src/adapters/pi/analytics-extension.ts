@@ -7,6 +7,7 @@ import examples from "../../../config/sales-exemplars.json" with { type: "json" 
 import { registerAnalyticsTools } from "./analytics-tools.ts";
 import { installSalesTracing } from "./sales-tracing.ts";
 import { createPiMcpClient } from "./mcp-client.ts";
+import type { RecordRuntimeEvent } from "../../application/runtime-events.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { createAnalytics } from "../../application/analytics.ts";
 import { canAccess, mentionedMetrics, metricCandidate } from "../../application/catalog-search.ts";
@@ -40,11 +41,13 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const fixedNow = sales && process.env.ANALYTICS_FIXED_NOW ? new Date(process.env.ANALYTICS_FIXED_NOW) : undefined;
   if (fixedNow && !Number.isFinite(fixedNow.getTime())) throw new Error("销售验收日期无效。");
   const client = createLocalCubeClient();
-  let search = sales ? await loadReleasedSearch(client.meta) : {};
+  let tracing: ReturnType<typeof installSalesTracing> | undefined;
+  const onRuntimeEvent: RecordRuntimeEvent = event => tracing?.recordRuntimeEvent(event);
+  let search = sales ? await loadReleasedSearch(client.meta, onRuntimeEvent) : {};
   const snapshot = search.catalog ?? await readVerifiedCatalog(snapshotPath, config, await client.meta());
   const execute = options.identity ? createLocalCubeClient(options.identity).load : client.load;
   const createData = (catalog: typeof snapshot) => createCubeAnalytics(catalog, sales
-    ? (query, request) => withSalesResultCache(execute, options.identity, search.releaseDigest ?? catalog.version)(query, request)
+    ? (query, request) => withSalesResultCache(execute, options.identity, search.releaseDigest ?? catalog.version)(query, { ...request, onRuntimeEvent })
     : execute);
   let data = createData(snapshot);
   const accessTags = options.identity?.accessTags ?? ["sales"];
@@ -53,7 +56,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   if (sales && (!traceRelativePath || traceRelativePath.startsWith("..") || isAbsolute(traceRelativePath))) {
     throw new Error("销售追踪文件必须位于项目的 .pi-local 目录内。");
   }
-  const tracing = sales ? installSalesTracing(pi, () => data.catalog.version, tracePath) : undefined;
+  tracing = sales ? installSalesTracing(pi, () => data.catalog.version, tracePath) : undefined;
   const now = () => fixedNow ?? new Date();
   const mcp = sales ? createPiMcpClient(() => createAnalytics({
     catalog: data.catalog, data, accessTags, identity: options.identity, now, ...search,
@@ -66,7 +69,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   let activeAnalytics = createTurnAnalytics();
   if (sales && search.catalog) pi.on("message_start", async ({ message }) => {
     if (message.role !== "user") return;
-    const next = await loadReleasedSearch(client.meta);
+    const next = await loadReleasedSearch(client.meta, onRuntimeEvent);
     search = next;
     if (next.catalog && next.catalog.version !== data.catalog.version) {
       const previousState = activeAnalytics.getState();
@@ -79,7 +82,8 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     get: (_target, key: keyof typeof activeAnalytics) => activeAnalytics[key],
   });
   let selectExamples: Parameters<typeof registerAnalyticsTools>[3];
-  if (tracing) {
+  const salesTracing = tracing;
+  if (salesTracing) {
     const authorized = () => data.catalog.metrics.filter((metric) => canAccess(metric, accessTags));
     const scope = options.identity?.regions;
     const regionLabels = data.catalog.dimensions.find(({ id }) => id === "region")?.values
@@ -99,7 +103,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       if (event.messageType !== "user") return;
       const { pending, repair } = analytics.getState();
       const originalQuestion = pending?.originalQuestion ?? repair?.originalQuestion ?? event.prompt;
-      tracing.setContext({
+      salesTracing.setContext({
         originalQuestion,
         authorizedCandidates: mentionedMetrics(originalQuestion, authorized()).map(metricCandidate),
         fewShotMode: mode,
@@ -112,7 +116,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
         turns.every(({ query }) => !query.metric || query.metric === metric));
       const selection = await retrieveExamples(mode, question, eligible, lookup);
       chosen = selection.chosen;
-      tracing.setContext({ fewShotRecalledIds: selection.recalled, fewShotSource: selection.source });
+      salesTracing.setContext({ fewShotRecalledIds: selection.recalled, fewShotSource: selection.source });
       return chosen.length > 0;
     };
     pi.on("context_with_system", ({ messages }) => {
@@ -120,7 +124,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       if (system?.role !== "system" || !chosen.length) return;
       const examplesText = "\n业务查询示例（只参考字段）\n" + JSON.stringify(chosen.map(({ turns }) =>
         turns.map(({ question, query }) => ({ question, query }))));
-      tracing.setContext({ fewShotIds: chosen.map(({ id }) => id) });
+      salesTracing.setContext({ fewShotIds: chosen.map(({ id }) => id) });
       chosen = [];
       return { messages: [{ ...system, sections: { ...system.sections, analyticsExamples: examplesText } }, ...messages.slice(1)] };
     });

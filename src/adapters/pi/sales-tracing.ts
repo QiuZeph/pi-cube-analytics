@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { RuntimeEvent } from "../../application/runtime-events.ts";
 import type { QueryReceipt } from "../../application/analytics-data.ts";
 
 const toolNames = new Set(["cube_search", "cube_ask", "cube_query"]);
@@ -81,6 +82,7 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
       traceId: randomUUID(), timestamp: new Date().toISOString(), started: performance.now(),
       catalogVersion: typeof catalogVersion === "function" ? catalogVersion() : catalogVersion, question, originalQuestion: question,
       authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[], fewShotRecalledIds: [] as string[], fewShotMode: undefined as string | undefined, fewShotSource: undefined as string | undefined,
+      runtimeEvents: [] as RuntimeEvent[], outcome: undefined as "result" | "clarification" | "error" | "cancelled" | undefined,
       queries: [] as LoggedQuery[], tools: [] as Fields[], modelTurns: [] as Fields[],
       turnIndex: undefined as number | undefined,
       scopeByCallId: new Map<string, ReturnType<typeof scopeOf>>(),
@@ -95,7 +97,9 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
     if (current) current.turnIndex = event.turnIndex;
   });
   pi.on("message_end", ({ message }) => {
-    if (!current || message.role !== "assistant") return;
+    if (!current) return;
+    if (message.role === "custom" && message.customType === "analytics-clarification") current.outcome = "clarification";
+    if (message.role !== "assistant") return;
     const { provider, model, responseModel, responseId, stopReason, durationMs, usage } = message;
     current.modelTurns.push({
       turnIndex: current.turnIndex, provider, model, responseModel, responseId, stopReason, durationMs,
@@ -111,6 +115,9 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
   pi.on("tool_execution_end", ({ toolCallId, toolName, result, durationMs, isError }) => {
     if (!current || !toolNames.has(toolName)) return;
     const details = fields(fields(result).details);
+    if (details.kind === "result" || details.kind === "clarification" || details.kind === "error"
+      || details.kind === "cancelled") current.outcome = details.kind;
+    else if (isError) current.outcome = "error";
     const receipt = current.queries.find(({ requestId }) => requestId === details.requestId);
     current.tools.push({
       turnIndex: current.turnIndex, toolCallId, toolName, durationMs,
@@ -137,6 +144,9 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
   });
 
   return {
+    recordRuntimeEvent(event: RuntimeEvent) {
+      current?.runtimeEvents.push(event);
+    },
     setContext({ originalQuestion, authorizedCandidates, fewShotIds, fewShotRecalledIds, fewShotMode, fewShotSource }: TraceContext) {
       if (!current) return;
       if (originalQuestion !== undefined) current.originalQuestion = originalQuestion;

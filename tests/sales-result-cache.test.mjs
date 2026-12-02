@@ -23,7 +23,8 @@ test("result cache isolates scope, release and data versions and bypasses Redis 
   const load = async () => [{ amount: ++calls }];
   const reader = { subject: "reader", regions: ["east"], accessTags: ["sales"] };
   const query = { measures: ["sales_net.net_revenue"], timezone: "Asia/Shanghai" };
-  const options = { signal: new AbortController().signal, requestId: "first" };
+  const runtimeEvents = [];
+  const options = { signal: new AbortController().signal, requestId: "first", onRuntimeEvent: event => runtimeEvents.push(event) };
   const wrap = (scope, release) => cacheCubeLoad(load, cache, { scope, release, versionKey: "batch", ttl: 60 });
   const east = wrap(reader, "a");
   assert.deepEqual(await east(query, options), [{ amount: 1 }]);
@@ -34,6 +35,10 @@ test("result cache isolates scope, release and data versions and bypasses Redis 
   assert.deepEqual(await east(query, options), [{ amount: 4 }]);
   broken = true;
   assert.deepEqual(await east(query, options), [{ amount: 5 }]);
+  assert.deepEqual(runtimeEvents.map(event => event.kind), [
+    "cache_miss", "cache_hit", "cache_miss", "cache_miss", "cache_miss", "cache_read_error",
+  ]);
+  assert.equal(runtimeEvents[1].requestId, "second");
 });
 
 test("real Redis expires Cube rows and uses a new namespace after the data version changes", {

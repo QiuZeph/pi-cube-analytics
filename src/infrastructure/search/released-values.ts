@@ -1,3 +1,4 @@
+import type { RecordRuntimeEvent } from "../../application/runtime-events.ts";
 import { normalize } from "../../domain/query-state.ts";
 import { isDeepStrictEqual } from "node:util";
 import { buildCatalog } from "../cube/catalog.ts";
@@ -5,7 +6,7 @@ import { openReleaseStore } from "../release/mysql.ts";
 import { connectElasticsearch, searchValues } from "./elasticsearch.ts";
 import { createMilvusCatalogSearch } from "./milvus.ts";
 
-export async function loadReleasedSearch(readMetadata: () => Promise<unknown>) {
+export async function loadReleasedSearch(readMetadata: () => Promise<unknown>, onRuntimeEvent?: RecordRuntimeEvent) {
   const url = process.env.CATALOG_ELASTICSEARCH_URL;
   const milvus = process.env.MILVUS_URL;
   if (!url && !milvus) return {};
@@ -28,6 +29,7 @@ export async function loadReleasedSearch(readMetadata: () => Promise<unknown>) {
       return await searchValues(client, artifact, release.snapshot.values, kind, term, allowed, signal);
     } catch {
       signal.throwIfAborted();
+      onRuntimeEvent?.({ kind: "value_search_fallback" });
       const text = normalize(term);
       if (!text) return [];
       return release.snapshot.values.filter(value => value.dimensionId === kind

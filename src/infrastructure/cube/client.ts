@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import salesCatalog from "../../../config/catalog.sales.zh-CN.json" with { type: "json" };
+import type { RecordRuntimeEvent } from "../../application/runtime-events.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { QueryAborted, QueryError, type ServerCancellation } from "../../domain/query-state.ts";
 import { resolveDimension } from "./catalog.ts";
@@ -49,6 +50,8 @@ function cubeOrigin() {
   return "http://127.0.0.1:" + port;
 }
 
+type LoadOptions = { requestId?: string; signal?: AbortSignal; fresh?: boolean; onRuntimeEvent?: RecordRuntimeEvent };
+
 export function createLocalCubeClient(identity?: AnalyticsIdentity) {
   const origin = cubeOrigin();
   const secret = process.env.CUBEJS_API_SECRET;
@@ -77,7 +80,7 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
   async function request(
     path: "/meta" | "/load",
     query?: CubeQuery,
-    options?: { requestId?: string; signal?: AbortSignal; fresh?: boolean },
+    options?: LoadOptions,
   ): Promise<unknown> {
     const now = Math.floor(Date.now() / 1000);
     const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
@@ -102,17 +105,20 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
           });
         } catch (error) {
           if (!(error instanceof TypeError) || signal.aborted || transientFailures++ >= 1) throw error;
+          options?.onRuntimeEvent?.({ kind: "cube_retry", requestId });
           await delay(350, undefined, { signal });
           continue;
         }
         if ([429, 502, 503, 504].includes(response.status) && transientFailures++ < 1) {
           await response.body?.cancel();
+          options?.onRuntimeEvent?.({ kind: "cube_retry", requestId });
           await delay(350, undefined, { signal });
           continue;
         }
         const result = await response.json().catch(() => null);
         signal.throwIfAborted();
         if (path === "/load" && result?.error === "Continue wait" && (response.ok || response.status === 400)) {
+          options?.onRuntimeEvent?.({ kind: "cube_continue_wait", requestId });
           await delay(350, undefined, { signal });
           continue;
         }
@@ -143,7 +149,7 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
       }
     },
     meta: () => request("/meta"),
-    async load(query: CubeQuery, options?: { requestId?: string; signal?: AbortSignal; fresh?: boolean }) {
+    async load(query: CubeQuery, options?: LoadOptions) {
       const response = await request("/load", query, options) as { data?: Record<string, unknown>[] };
       if (!Array.isArray(response?.data)) {
         throw new Error("Cube /load 返回值缺少 data 数组");
