@@ -44,7 +44,7 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
         || params.get("redirect_uri") !== code.redirectUri) return response.writeHead(400).end();
       const now = Math.floor(Date.now() / 1000);
       const jwt = [ { alg: "RS256", kid: "test-key" }, {
-        iss: issuer, sub: code.subject, aud: clientId, iat: now, exp: now + 300, nonce: code.nonce, regions: ["north"],
+        iss: issuer, sub: code.subject, aud: clientId, iat: code.expired ? now - 7200 : now, exp: code.expired ? now - 3600 : now + 300, nonce: code.nonce, regions: ["north"],
       } ].map((x) => Buffer.from(JSON.stringify(x)).toString("base64url")).join(".");
       const signature = sign("RSA-SHA256", Buffer.from(code.wrongSignature ? jwt + "tampered" : jwt), privateKey).toString("base64url");
       response.setHeader("Content-Type", "application/json");
@@ -105,7 +105,7 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
   });
   attachRevocationListeners.forEach((attach) => attach());
   const cookie = (response, prefix) => response.headers.getSetCookie().find((value) => value.startsWith(prefix))?.split(";")[0];
-  async function beginLogin(subject, code, { wrongNonce = false, wrongSignature = false, sessionCookie } = {}) {
+  async function beginLogin(subject, code, { wrongNonce = false, wrongSignature = false, expired = false, sessionCookie } = {}) {
     const login = await fetch(origin + "/auth/login", { redirect: "manual" });
     assert.equal(login.status, 302);
     const authUrl = new URL(login.headers.get("location"));
@@ -114,7 +114,7 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
     assert.equal(authUrl.searchParams.get("redirect_uri"), redirectUri);
     codes.set(code, {
       subject, nonce: wrongNonce ? "wrong-nonce" : authUrl.searchParams.get("nonce"),
-      challenge: authUrl.searchParams.get("code_challenge"), redirectUri, wrongSignature,
+      challenge: authUrl.searchParams.get("code_challenge"), redirectUri, wrongSignature, expired,
     });
     const state = authUrl.searchParams.get("state");
     const transaction = cookie(login, "analytics_oidc_tx=");
@@ -141,6 +141,13 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
   assert.equal((await (await beginLogin("outsider", "three"))()).status, 403);
   assert.equal((await (await beginLogin("oidc-east", "four", { wrongNonce: true }))()).status, 400);
   assert.equal((await (await beginLogin("oidc-east", "five", { wrongSignature: true }))()).status, 400);
+
+  assert.equal((await (await beginLogin("oidc-east", "expired-token", { expired: true }))()).status, 400);
+  const crossRegion = await fetch(origin + sessionPaths[0] + "/ask", {
+    method: "POST", headers: { cookie: southCookie, "content-type": "application/json" },
+    body: JSON.stringify({ question: "查询华东销售额" }),
+  });
+  assert.equal(crossRegion.status, 404);
 
   const reauthenticated = await (await beginLogin("oidc-east", "six", { sessionCookie: eastCookie }))();
   const reauthenticatedCookie = cookie(reauthenticated, "analytics_oidc_session=");
