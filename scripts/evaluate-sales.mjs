@@ -10,8 +10,8 @@ import { caseDigest, loadSalesCases, referenceSql, scoreTurn, selectCases, summa
 const { values } = parseArgs({ options: {
   live: { type: "boolean" }, suite: { type: "string", default: "benchmark" }, strict: { type: "boolean" },
 } });
-const { benchmark, regression, reviewed } = await loadSalesCases();
-const selected = selectCases(benchmark, regression, reviewed, values.suite);
+const { benchmark, regression, reviewed, holdout } = await loadSalesCases();
+const selected = values.suite === "holdout" ? holdout : selectCases(benchmark, regression, reviewed, values.suite);
 assert.ok(selected.length, "当前评测套件没有可用题目。");
 if (values.strict) assert.ok(values.live, "--strict 需要配合 --live。");
 const fixedNow = "2026-11-30T12:00:00Z";
@@ -39,7 +39,7 @@ if (values.live) {
     && /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/u.test(process.env.OPENAI_API_ENDPOINT ?? "")), "请配置 DeepSeek 凭据。");
   assert.ok(!process.env.ANALYTICS_MODEL_PROVIDER && !process.env.ANALYTICS_MODEL_ID, "真实评测使用 DEEPSEEK_MODEL 选择模型。");
   process.env.ANALYTICS_FIXED_NOW = fixedNow;
-  for (const fewShot of values.suite === "benchmark" ? ["off", "keyword", "vector"] : ["keyword"]) {
+  for (const fewShot of ["benchmark", "holdout"].includes(values.suite) ? ["off", "keyword", "vector"] : ["keyword"]) {
     process.env.ANALYTICS_FEW_SHOT = fewShot;
     const turns = [];
     for (const item of selected) {
@@ -94,7 +94,7 @@ await mkdir(artifacts, { recursive: true });
 await writeFile(reportFile, JSON.stringify(report, null, 2) + "\n", { flag: "wx", mode: 0o600 });
 console.log("评测报告 " + fileURLToPath(reportFile));
 for (const arm of report.arms) console.log("Few-shot " + arm.fewShot, JSON.stringify(arm.summary));
-if (values.live && values.suite === "benchmark") {
+if (values.live && ["benchmark", "holdout"].includes(values.suite)) {
   const [off, keyword, vector] = report.arms;
   if (off.summary.exampleInjectedTurns || !keyword.summary.exampleInjectedTurns || !vector.turns.some(turn => turn.fewShotSource === "vector" && turn.fewShotIds?.length)) {
     console.error("Few-shot 三组未形成有效对照，请查看报告中的示例注入数量。");

@@ -1,0 +1,1102 @@
+[
+  {
+    "id": "holdout-total-1",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月1日至11月1日，华东共取得多少净收入？",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-02",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-1",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月1日至11月1日按净收入看华东排名前1的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-02",
+          "region": "east",
+          "limit": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-1",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "华东在2026年10月1日至11月1日期间的净收入按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "month",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-02",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-1",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月1日至11月1日先找净收入最低的区域，再看该区域净收入前1的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-02",
+          "lowestRegion": true,
+          "limit": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-1",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月1日至11月1日，华东收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-1",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月1日至11月1日，请查华北净收入合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-2",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月2日至11月2日，华南共取得多少销售总额？",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "total",
+          "start": "2026-10-02",
+          "endExclusive": "2026-11-03",
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-2",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月2日至11月2日按销售总额看华南排名前2的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-02",
+          "endExclusive": "2026-11-03",
+          "region": "south",
+          "limit": 2
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-2",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "华南在2026年10月2日至11月2日期间的销售总额按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "month",
+          "start": "2026-10-02",
+          "endExclusive": "2026-11-03",
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-2",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月2日至11月2日先找销售总额最低的区域，再看该区域销售总额前2的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-02",
+          "endExclusive": "2026-11-03",
+          "lowestRegion": true,
+          "limit": 2
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-2",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月2日至11月2日，华南收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-2",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月2日至11月2日，请查华东销售总额合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-3",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月3日至11月3日，华北共取得多少净收入？",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-03",
+          "endExclusive": "2026-11-04",
+          "region": "north"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-3",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月3日至11月3日按净收入看华北排名前3的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-03",
+          "endExclusive": "2026-11-04",
+          "region": "north",
+          "limit": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-3",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "华北在2026年10月3日至11月3日期间的净收入按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "month",
+          "start": "2026-10-03",
+          "endExclusive": "2026-11-04",
+          "region": "north"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-3",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月3日至11月3日先找净收入最低的区域，再看该区域净收入前3的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-03",
+          "endExclusive": "2026-11-04",
+          "lowestRegion": true,
+          "limit": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-3",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月3日至11月3日，华北收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-3",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月3日至11月3日，请查华南净收入合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-4",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月4日至11月4日，华东共取得多少销售总额？",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "total",
+          "start": "2026-10-04",
+          "endExclusive": "2026-11-05",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-4",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月4日至11月4日按销售总额看华东排名前4的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-04",
+          "endExclusive": "2026-11-05",
+          "region": "east",
+          "limit": 4
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-4",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "华东在2026年10月4日至11月4日期间的销售总额按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "month",
+          "start": "2026-10-04",
+          "endExclusive": "2026-11-05",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-4",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月4日至11月4日先找销售总额最低的区域，再看该区域销售总额前4的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-04",
+          "endExclusive": "2026-11-05",
+          "lowestRegion": true,
+          "limit": 4
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-4",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月4日至11月4日，华东收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-4",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月4日至11月4日，请查华北销售总额合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-5",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月5日至11月5日，华南共取得多少净收入？",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-05",
+          "endExclusive": "2026-11-06",
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-5",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月5日至11月5日按净收入看华南排名前5的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-05",
+          "endExclusive": "2026-11-06",
+          "region": "south",
+          "limit": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-5",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "华南在2026年10月5日至11月5日期间的净收入按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "month",
+          "start": "2026-10-05",
+          "endExclusive": "2026-11-06",
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-5",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月5日至11月5日先找净收入最低的区域，再看该区域净收入前5的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-05",
+          "endExclusive": "2026-11-06",
+          "lowestRegion": true,
+          "limit": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-5",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月5日至11月5日，华南收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-5",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月5日至11月5日，请查华东净收入合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-6",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月6日至11月6日，华北共取得多少销售总额？",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "total",
+          "start": "2026-10-06",
+          "endExclusive": "2026-11-07",
+          "region": "north"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-6",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月6日至11月6日按销售总额看华北排名前6的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-06",
+          "endExclusive": "2026-11-07",
+          "region": "north",
+          "limit": 6
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-6",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "华北在2026年10月6日至11月6日期间的销售总额按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "month",
+          "start": "2026-10-06",
+          "endExclusive": "2026-11-07",
+          "region": "north"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-6",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月6日至11月6日先找销售总额最低的区域，再看该区域销售总额前6的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-06",
+          "endExclusive": "2026-11-07",
+          "lowestRegion": true,
+          "limit": 6
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-6",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月6日至11月6日，华北收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-6",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月6日至11月6日，请查华南销售总额合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-7",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月7日至11月7日，华东共取得多少净收入？",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-07",
+          "endExclusive": "2026-11-08",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-7",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月7日至11月7日按净收入看华东排名前7的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-07",
+          "endExclusive": "2026-11-08",
+          "region": "east",
+          "limit": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-7",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "华东在2026年10月7日至11月7日期间的净收入按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "month",
+          "start": "2026-10-07",
+          "endExclusive": "2026-11-08",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-7",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月7日至11月7日先找净收入最低的区域，再看该区域净收入前7的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-07",
+          "endExclusive": "2026-11-08",
+          "lowestRegion": true,
+          "limit": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-7",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月7日至11月7日，华东收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-7",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月7日至11月7日，请查华北净收入合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-8",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月8日至11月8日，华南共取得多少销售总额？",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "total",
+          "start": "2026-10-08",
+          "endExclusive": "2026-11-09",
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-8",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月8日至11月8日按销售总额看华南排名前8的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-08",
+          "endExclusive": "2026-11-09",
+          "region": "south",
+          "limit": 8
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-8",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "华南在2026年10月8日至11月8日期间的销售总额按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "month",
+          "start": "2026-10-08",
+          "endExclusive": "2026-11-09",
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-8",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月8日至11月8日先找销售总额最低的区域，再看该区域销售总额前8的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-08",
+          "endExclusive": "2026-11-09",
+          "lowestRegion": true,
+          "limit": 8
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-8",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月8日至11月8日，华南收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-8",
+    "regions": [
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月8日至11月8日，请查华东销售总额合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-9",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月9日至11月9日，华北共取得多少净收入？",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-09",
+          "endExclusive": "2026-11-10",
+          "region": "north"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-9",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月9日至11月9日按净收入看华北排名前9的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-09",
+          "endExclusive": "2026-11-10",
+          "region": "north",
+          "limit": 9
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-9",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "华北在2026年10月9日至11月9日期间的净收入按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "month",
+          "start": "2026-10-09",
+          "endExclusive": "2026-11-10",
+          "region": "north"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-9",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月9日至11月9日先找净收入最低的区域，再看该区域净收入前9的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "product",
+          "start": "2026-10-09",
+          "endExclusive": "2026-11-10",
+          "lowestRegion": true,
+          "limit": 9
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-9",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月9日至11月9日，华北收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-9",
+    "regions": [
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月9日至11月9日，请查华南净收入合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-total-10",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月10日至11月10日，华东共取得多少销售总额？",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "total",
+          "start": "2026-10-10",
+          "endExclusive": "2026-11-11",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-product-10",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月10日至11月10日按销售总额看华东排名前10的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-10",
+          "endExclusive": "2026-11-11",
+          "region": "east",
+          "limit": 10
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-month-10",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "华东在2026年10月10日至11月10日期间的销售总额按自然月升序列出。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "month",
+          "start": "2026-10-10",
+          "endExclusive": "2026-11-11",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-steps-10",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月10日至11月10日先找销售总额最低的区域，再看该区域销售总额前10的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-10",
+          "endExclusive": "2026-11-11",
+          "lowestRegion": true,
+          "limit": 10
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-clarify-10",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月10日至11月10日，华东收入合计有多少？",
+        "expect": {
+          "type": "clarification",
+          "field": "metric"
+        }
+      }
+    ]
+  },
+  {
+    "id": "holdout-deny-10",
+    "regions": [
+      "east"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月10日至11月10日，请查华北销售总额合计。",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  }
+]

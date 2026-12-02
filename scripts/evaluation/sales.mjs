@@ -11,7 +11,7 @@ const caseId = z.string().regex(/^[a-z][a-z0-9-]{1,79}$/u);
 const result = z.strictObject({
   type: z.literal("result"), metric: z.enum(["gross_revenue", "net_revenue"]),
   group: z.enum(["total", "region", "month", "product"]),
-  start: date, endExclusive: date, region: region.optional(), limit: z.int().min(1).max(100).optional(),
+  lowestRegion: z.literal(true).optional(), start: date, endExclusive: date, region: region.optional(), limit: z.int().min(1).max(100).optional(),
 }).refine(({ start, endExclusive, group, limit }) =>
   start < endExclusive && (group === "product" ? limit !== undefined : limit === undefined));
 const expectation = z.union([
@@ -36,12 +36,13 @@ export const caseDigest = (item) => createHash("sha256").update(JSON.stringify(i
 export async function loadSalesCases() {
   const read = async (url) => JSON.parse(await readFile(url, "utf8"));
   const benchmark = cases.parse(await read(new URL("sales-cases.json", root)));
+  const holdout = cases.parse(await read(new URL("sales-holdout.json", root)));
   const regression = cases.parse(await read(new URL("sales-regressions.json", root)));
   const examples = await read(new URL("../../config/sales-exemplars.json", import.meta.url));
   const key = (question) => question.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const exampleQuestions = new Set(examples.flatMap(({ turns }) => turns.map(({ question }) => key(question))));
   assert.equal(new Set([...benchmark, ...regression].map(({ id }) => id)).size, benchmark.length + regression.length, "评测题编号重复。");
-  for (const item of benchmark) {
+  for (const item of [...benchmark, ...holdout]) {
     assert.ok(item.turns.every(({ question }) => !exampleQuestions.has(key(question))), "独立评测题与 Few-shot 重复：" + item.id);
   }
   const files = await readdir(reviewsDirectory).catch((error) => {
@@ -53,7 +54,7 @@ export async function loadSalesCases() {
     assert.equal(name, entry.caseId + ".json", "回流记录文件名不一致。");
     return entry;
   }));
-  return { benchmark, regression, reviewed };
+  return { benchmark, regression, reviewed, holdout };
 }
 
 export function selectCases(benchmark, regression, reviewed, suite) {
@@ -99,9 +100,14 @@ export function referenceSql(item, raw) {
     product: " GROUP BY p.product_id, p.product_name ORDER BY sum(" + dollars + ") DESC, p.product_id LIMIT " + (limit ?? 1),
     month: " GROUP BY " + bucket + " ORDER BY " + bucket,
   }[group];
+  const scopeSql = chosen.map(id => "'" + id + "'").join(", ");
+  const winner = "SELECT o.region_id FROM sales.order_items i JOIN sales.orders o ON o.order_id=i.order_id"
+    + " WHERE o.region_id IN (" + scopeSql + ") AND o.order_date >= TIMESTAMP '" + start + "' AT TIME ZONE 'Asia/Shanghai'"
+    + " AND o.order_date < TIMESTAMP '" + endExclusive + "' AT TIME ZONE 'Asia/Shanghai'"
+    + " GROUP BY o.region_id ORDER BY sum(" + dollars + "), o.region_id LIMIT 1";
   return 'SELECT ' + projection + 'sum(' + dollars + ')::numeric(38,2)::text AS "' + metric + '"'
     + " FROM sales.order_items i JOIN sales.orders o ON o.order_id = i.order_id" + joins
-    + " WHERE o.region_id IN (" + chosen.map((id) => "'" + id + "'").join(", ") + ")"
+    + " WHERE o.region_id IN (" + (expected.lowestRegion ? winner : scopeSql) + ")"
     + " AND o.order_date >= TIMESTAMP '" + start + "' AT TIME ZONE 'Asia/Shanghai'"
     + " AND o.order_date < TIMESTAMP '" + endExclusive + "' AT TIME ZONE 'Asia/Shanghai'" + order;
 }
