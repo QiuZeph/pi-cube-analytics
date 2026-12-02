@@ -7,7 +7,7 @@ import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.t
 import { buildCatalog } from "../src/infrastructure/cube/catalog.ts";
 
 function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gross_revenue: "305.00" }],
-  { onQuery, onExecute, secondStepError } = {}) {
+  { onQuery, onExecute, secondStepError, identity } = {}) {
   const catalog = {
     version: "sales-v1", timezone: "Asia/Shanghai",
     metrics: [{
@@ -27,7 +27,7 @@ function setup(accessTags = ["sales"], firstRows = [{ "region.id": "north", gros
   };
   const requests = [];
   const app = createAnalytics({
-    catalog, accessTags, now: () => new Date("2026-11-30T12:00:00Z"), onQuery,
+    catalog, accessTags, identity, now: () => new Date("2026-11-30T12:00:00Z"), onQuery,
     data: {
       async lookupCustomers() { throw new Error("销售场景没有开放客户维度"); },
       async execute(state, options) {
@@ -330,4 +330,20 @@ test("限定区域的最低地区及其商品排名与 PostgreSQL 对账", {skip
     start:"2026-10-01", endExclusive:"2026-11-01", group:"product", limit:3});
   const expected = JSON.parse(runPostgres("select json_agg(r) from (" + sql + ") r", true));
   assert.deepEqual(result.rows, expected);
+});
+
+test("限定区域计划拒绝越区，并在两步之间撤销请求时停止", async () => {
+  const plan = {kind: "lowest_region_products", metric: "gross_revenue", time: {month:"last"}, limit: 5};
+  const question = "先从华东和华南中选出销售额最低的区域，再查该区域的商品排名";
+  const restricted = setup(["sales"], [], {identity:{subject:"east",regions:["east"],accessTags:["sales"]}});
+  restricted.app.beginTurn(question);
+  assert.equal((await restricted.app.runPlan(plan)).code, "FORBIDDEN");
+  assert.equal(restricted.requests.length, 0);
+
+  const controller = new AbortController();
+  const allowed = setup(["sales"], [{"region.id":"south"}], {onExecute: () => controller.abort()});
+  allowed.app.beginTurn(question);
+  await allowed.app.runPlan(plan, controller.signal);
+  assert.equal(allowed.requests.length, 1);
+  assert.equal(allowed.app.getState().last, undefined);
 });
