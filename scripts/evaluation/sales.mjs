@@ -42,6 +42,17 @@ export async function loadSalesCases() {
   const key = (question) => question.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const exampleQuestions = new Set(examples.flatMap(({ turns }) => turns.map(({ question }) => key(question))));
   assert.equal(new Set([...benchmark, ...regression].map(({ id }) => id)).size, benchmark.length + regression.length, "评测题编号重复。");
+  const knownQuestions = new Set([...benchmark, ...regression].flatMap(item => item.turns.map(turn => key(turn.question))));
+  const holdoutIds = new Set();
+  for (const item of holdout) {
+    assert.ok(!holdoutIds.has(item.id) && ![...benchmark, ...regression].some(old => old.id === item.id), "冻结题编号重复");
+    holdoutIds.add(item.id);
+    for (const turn of item.turns) {
+      const question = key(turn.question);
+      assert.ok(!knownQuestions.has(question), "冻结题与既有题目重复：" + item.id);
+      knownQuestions.add(question);
+    }
+  }
   for (const item of [...benchmark, ...holdout]) {
     assert.ok(item.turns.every(({ question }) => !exampleQuestions.has(key(question))), "独立评测题与 Few-shot 重复：" + item.id);
   }
