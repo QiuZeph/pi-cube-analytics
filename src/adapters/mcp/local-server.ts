@@ -16,10 +16,10 @@ export async function createAuthenticatedMcpServer(auth: McpAuth, publicOrigin?:
   const { config, snapshotPath } = catalogProfile("sales");
   const cube = createLocalCubeClient();
   const snapshot = await readVerifiedCatalog(snapshotPath, config, await cube.meta());
-  const search = await loadReleasedSearch(snapshot.version);
   return createMcpHttpServer({
     auth, publicOrigin, readiness: cube.ready,
-    createApp(identity) {
+    async createApp(identity) {
+      const search = await loadReleasedSearch(snapshot.version);
       const data = createCubeAnalytics(snapshot, createLocalCubeClient(identity).load);
       return createAnalytics({ catalog: data.catalog, data, ...search, identity, accessTags: identity.accessTags, now: () => new Date() });
     },

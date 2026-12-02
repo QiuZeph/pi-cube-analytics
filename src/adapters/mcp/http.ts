@@ -9,7 +9,7 @@ import { createSalesMcp, requiredToolScope } from "./tools.ts";
 const maxBodyBytes = 16 * 1024;
 type Options = {
   auth: McpAuth;
-  createApp: (identity: AnalyticsIdentity) => Analytics;
+  createApp: (identity: AnalyticsIdentity) => Analytics | Promise<Analytics>;
   publicOrigin?: string;
   readiness?: () => Promise<boolean>;
 };
@@ -116,7 +116,8 @@ export function createMcpHttpServer({ auth, createApp, publicOrigin, readiness }
     const onClose = () => { if (!response.writableEnded) disconnect.abort(); };
     response.once("close", onClose);
     if (response.destroyed) disconnect.abort();
-    const mcp = createSalesMcp(() => createApp(identity), { requestSignal: disconnect.signal, scopes });
+    let app: Analytics | Promise<Analytics> | undefined;
+    const mcp = createSalesMcp(() => app ??= createApp(identity), { requestSignal: disconnect.signal, scopes });
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     try {
       await mcp.connect(transport);

@@ -41,7 +41,10 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const client = createLocalCubeClient();
   const snapshot = await readVerifiedCatalog(snapshotPath, config, await client.meta());
   const data = createCubeAnalytics(snapshot, options.identity ? createLocalCubeClient(options.identity).load : client.load);
-  const search = sales ? await loadReleasedSearch(snapshot.version) : {};
+  let search = sales ? await loadReleasedSearch(snapshot.version) : {};
+  if (sales) pi.on("before_agent_start", async event => {
+    if (event.messageType === "user") search = await loadReleasedSearch(snapshot.version);
+  });
   const accessTags = options.identity?.accessTags ?? ["sales"];
   const tracePath = resolve(options.tracePath ?? process.env.ANALYTICS_TRACE_PATH ?? resolve(localDirectory, "sales/traces.jsonl"));
   const traceRelativePath = relative(localDirectory, tracePath);
@@ -56,7 +59,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   if (mcp) pi.on("session_shutdown", () => mcp.close());
   const analytics = createAnalytics({
     catalog: data.catalog, data: mcp ? { ...data, execute: mcp.execute } : data,
-    accessTags, identity: options.identity, now, lookupCatalog: mcp?.search, onQuery: tracing?.recordQuery,
+    accessTags, identity: options.identity, now, lookupCatalog: mcp?.search, hasProduct: id => search.hasProduct?.(id) ?? true, onQuery: tracing?.recordQuery,
   });
   registerAnalyticsTools(pi, analytics, sales);
   if (tracing) {

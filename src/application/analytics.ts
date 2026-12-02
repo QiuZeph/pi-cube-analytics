@@ -66,6 +66,7 @@ type Dependencies = {
   now: () => Date;
   data: AnalyticsData;
   lookupCatalog?: CatalogLookup;
+  hasProduct?: (id: string) => boolean;
   lookupValues?: (kind: "product" | "region", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => Promise<Candidate[]>;
   lookupSemantic?: (kind: "metric" | "dimension", term: string, allowed: readonly string[], signal: AbortSignal) => Promise<{id: string; score: number}[]>;
   onQuery?: (receipt: QueryReceipt) => void;
@@ -143,7 +144,7 @@ function hasTimedOut(signal?: AbortSignal) {
   return signal?.aborted && signal.reason?.name === "TimeoutError";
 }
 
-export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, lookupValues, lookupSemantic, onQuery }: Dependencies) {
+export function createAnalytics({ catalog, accessTags, identity, now, data, lookupCatalog, lookupValues, lookupSemantic, hasProduct, onQuery }: Dependencies) {
   const timeDimension = catalog.dimensions.find(({ id }) => id === "order_date");
   const regions = catalog.dimensions.find(({ id }) => id === "region")?.values ?? [];
   const allowedRegions = identity && regions.filter(({ id }) => identity.regions.includes(id)).map(({ id }) => id);
@@ -441,6 +442,9 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         return { ...clarify("product", choices), resolvedMetric: metric.id };
       }
       productId = candidates[0].id;
+    }
+    if (productId && hasProduct && !hasProduct(productId)) {
+      throw new QueryError("INVALID_INPUT", "此商品已不在当前目录，请重新选择商品。", "product");
     }
     const limit = patch.limit ?? base?.limit ?? 20;
     if (!Number.isInteger(limit) || limit < 1 || limit > maxRows) {
