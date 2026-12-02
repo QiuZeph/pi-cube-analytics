@@ -297,6 +297,13 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     }
   }
 
+  function explicitPlanRegions(question: string) {
+    const scope = /^(?:请)?(?:只在|仅在|在)(.+?)(?:里|中)(?:找|比较)/u.exec(normalize(question))?.[1];
+    if (!scope || /排除|剔除|不含|不包括|除外/u.test(question)) return [];
+    const ids = scope.split(/和|与|、|及/u).map(label => regions.find(value => regionNames(value).includes(label))?.id);
+    return ids.every((id): id is string => !!id) ? [...new Set(ids)] : [];
+  }
+
   function salesQuestionError(active: Turn, fromPlan = false) {
     if (!regions.length) return;
     const question = normalize(active.originalQuestion ?? active.text);
@@ -307,7 +314,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     const namedScope = (fromPlan || requestsLowestRegion)
       && (active.confirmedRegion || regions.some((value) => mentionsRegion(question, value))
         || /只在|仅在|(?:只|仅)(?:看|比较)|限定|限于|排除|剔除|不含|不包括|除外|上面|刚才/u.test(firstStepText));
-    if (referencesSubset || namedScope) {
+    if (referencesSubset || (namedScope && !(fromPlan && explicitPlanRegions(question).length))) {
       return new QueryError("PLAN_SCOPE_UNSUPPORTED", "当前两步查询只支持在所有区域中比较。请改查所有区域，或分别查询指定区域。");
     }
     return unsupportedSalesMetric(question);
@@ -634,6 +641,8 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         throw new QueryError("INVALID_INPUT", "计划的 limit 超出允许范围。", "limit");
       }
       deadline = signalForTurn(signal, active);
+      const scope = explicitPlanRegions(active.originalQuestion ?? active.text);
+      if (scope.some(id => !authorizedRegion(id))) throw new QueryError("FORBIDDEN", "当前身份无权查询该区域");
       const first = await prepare({
         mode: "new", metric: plan.metric, time: plan.time, groupBy: ["region"],
         sort: { field: plan.metric, direction: "asc" }, limit: 1,
@@ -641,13 +650,14 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       if ("kind" in first) throw new QueryError("CLARIFICATION_REQUIRED", "请明确指标和时间后再提出两步查询。");
       deadline.throwIfAborted();
       active.requests++;
+      if (scope.length) first.state.regionIds = scope;
       const firstOptions = requestOptions(requestId, deadline);
       const lowest = await observeQuery(first.state, firstOptions, () => data.execute(first.state, firstOptions), "lowest_region");
       deadline.throwIfAborted();
       if (turn !== active) return cancelled;
       steps.push({ id: "lowest_region", requestId, state: first.state, rows: lowest.rows, query: lowest.query });
       const region = lowest.rows[0]?.["region.id"];
-      if (typeof region !== "string" || !authorizedRegion(region) || !regions.some(({ id }) => id === region)) {
+      if (typeof region !== "string" || (scope.length > 0 && !scope.includes(region)) || !authorizedRegion(region) || !regions.some(({ id }) => id === region)) {
         throw new QueryError("NO_REGION_RESULT", "第一步没有得到有效区域，商品排名已停止。");
       }
 

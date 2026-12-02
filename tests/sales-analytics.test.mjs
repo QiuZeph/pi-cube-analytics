@@ -182,11 +182,22 @@ test("两步计划遇到第一步空结果或无权指标时停止", async () =>
   assert.equal(denied.requests.length, 0);
 });
 
+test("明确区域范围约束两个步骤", async () => {
+  for (const winner of ["south", "north"]) {
+    const { app, requests } = setup(["sales"], [{ "region.id": winner }]);
+    app.beginTurn("只在华东和华南里找上个月销售额最低的地区，再列出该地区的商品排名");
+    const result = await app.runPlan({ kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 });
+    assert.deepEqual(requests[0].state.regionIds, ["east", "south"]);
+    if (winner === "south") assert.equal(requests[1].state.region, winner);
+    else assert.equal(result.code, "NO_REGION_RESULT");
+  }
+});
+
 test("当前两步模板遇到限定区域的请求时不查询全量区域", async () => {
   const { app, requests } = setup();
   const plan = { kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 };
   for (const question of [
-    "只在华东和华南里找上个月销售额最低的地区，再列出该地区的商品排名",
+    "只在华东和未知地区里找上个月销售额最低的地区，再列出该地区的商品排名",
     "先找出上个月销售额最低的地区，不含华北，再查该地区商品排名",
     "只在上面两个地区里找上个月销售额最低的地区，再查该地区商品排名",
   ]) {

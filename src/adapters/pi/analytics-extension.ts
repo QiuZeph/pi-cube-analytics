@@ -29,7 +29,7 @@ const salesInstructions = [
   cliRegionInstructions,
   "上个月使用 time={month:last}，上个季度用 time={quarter:last}。指定年份用 time={year:YYYY}，用户明确自然年或财年时分别加 basis=calendar 或 basis=fiscal。日期区间的 endExclusive 不包含当天。按销售额排名使用对应指标倒序和用户给的 limit。",
   "销售查询必须提供日期，追问可沿用已确认的日期。缺少日期时提交当前草稿，让程序要求用户补充 YYYY-MM。",
-  "用户先从全部区域找销售最低区域，再找该区域商品排名时，只调用一次 cube_query，参数为 {plan:{kind:lowest_region_products,metric,time,limit}}。程序用上一步的结果决定区域。要求在指定区域间比较时，说明两步模板暂不支持此范围，可以分别查询指定区域。",
+  "用户先从全部区域找销售最低区域，再找该区域商品排名时，只调用一次 cube_query，参数为 {plan:{kind:lowest_region_products,metric,time,limit}}。程序用上一步的结果决定区域。明确列出要比较的区域时也使用该计划，程序校验原问题的区域范围。",
   "用户确认指标后调用 cube_query 恢复原草稿。利润、毛利润、净利润属于单独指标，当前目录未开放。用户问利润时先用 cube_search 搜索利润，不用销售额或净收入代替。其他未知指标也先按原词搜索。",
 ].join("\n");
 

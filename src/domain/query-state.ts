@@ -21,6 +21,7 @@ export type QueryState = {
   groupBy: string[];
   customer?: string;
   region?: string;
+  regionIds?: string[];
   productId?: string;
   time?: DateRange;
   granularity?: string;

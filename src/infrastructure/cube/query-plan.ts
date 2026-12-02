@@ -10,6 +10,7 @@ export function buildQueryPlan(state: QueryState, catalog: Catalog): CubeQuery {
   if (state.customer) {
     filters.push({ member: dimensions.get("customer")!.filterMember, operator: "equals", values: [state.customer] });
   }
+  if (state.regionIds?.length) filters.push({ member: dimensions.get("region")!.filterMember, operator: "equals", values: state.regionIds });
   if (state.region) {
     filters.push({ member: dimensions.get("region")!.filterMember, operator: "equals", values: [state.region] });
   }
