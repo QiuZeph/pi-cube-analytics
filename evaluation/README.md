@@ -2,15 +2,9 @@
 
 ## 本地交付回归
 
-准备已发布的测试 Catalog、Milvus 和 Elasticsearch，并将 `CATALOG_MYSQL_URL` 指向独立的 `_test` 数据库。验收需要在测试库切换发布指针，已有生效发布会在测试结束后恢复。设置 `CATALOG_ELASTICSEARCH_URL`、`MILVUS_URL`，清除 `CATALOG_SEARCH_PREVIEW_RELEASE`。先启动普通查询环境，再启动单独的数据变更环境。
+准备已发布的测试 Catalog、Milvus 和 Elasticsearch，并将 `CATALOG_MYSQL_URL` 指向独立的 `_test` 数据库。验收需要在测试库切换发布指针，已有生效发布会在测试结束后恢复。设置 `CATALOG_ELASTICSEARCH_URL`、`MILVUS_URL`，清除 `CATALOG_SEARCH_PREVIEW_RELEASE`。启动普通查询环境。脚本自动创建并回收独立的数据变更环境。
 
 ```powershell
-$env:CUBE_PORT = "4402"
-docker compose --env-file .env -p pi-cube-cache-regression -f deploy/compose.yaml up -d --wait
-Get-Content -Raw db/fixtures/003-sales.sql | docker exec -i pi-cube-cache-regression-postgres-1 psql -U analytics_admin -d analytics -v ON_ERROR_STOP=1
-Remove-Item Env:CUBE_PORT
-$env:ANALYTICS_REDIS_PORT = "16390"
-docker compose -p pi-cube-cache-redis-regression -f deploy/compose.redis.yaml up -d --wait
 node --env-file=.env scripts/verify-delivery.mjs
 ```
 
@@ -32,13 +26,10 @@ node --env-file=.env scripts/verify-delivery.mjs
 
 ## Cube 声明式权限验收
 
-用独立项目启动和生产相同版本的 Cube Core 与 PostgreSQL。测试模型只有虚构数据，主应用的权限配置不参与测试。
+用独立项目启动和生产相同版本的 Cube Core 与 MySQL。测试模型只有虚构数据，主应用的权限配置不参与测试。
 
 ```powershell
-$env:CUBE_PORT = "4401"
-docker compose --env-file .env -p pi-cube-policy-test -f deploy/compose.yaml -f deploy/compose.cube-policy-test.yaml up -d --wait
-node --env-file=.env scripts/verify-cube-policy.mjs
-docker compose --env-file .env -p pi-cube-policy-test -f deploy/compose.yaml -f deploy/compose.cube-policy-test.yaml stop
+node --env-file=.env scripts/verify-mysql-guards.mjs
 ```
 
 普通角色的元数据隐藏虚构敏感列，直接请求该列时无法读取数据。华东和华南身份各自只能查到本区，审计角色也受区域条件约束。
@@ -69,11 +60,11 @@ npm run verify:mcp
 
 指标和维度优先用已有名称匹配，找不到时再调用 Milvus。授权候选范围在向量检索前传入，返回结果还会按目录复核。验收同时检查口语问法和「收入」的原有歧义。
 
-进阶开发使用同一套[十月华东样本答案](./october-east.json)和[独立 PostgreSQL SQL](./october-east.sql)对账。在已经运行的本地样本环境执行 `npm run sales:setup`，然后执行 `npm run verify:sales-baseline`。只读账号查询十月华东键盘的两笔明细，销售总额为 300.00 元，净收入为 285.00 元，华东全部商品净收入为 1536.00 元。结束时间为上海时区 11 月 1 日零点，排除 11 月成交的键盘订单。实际结果、SQL 和样本文件摘要保存在 `.pi-local/sales-baseline.json`。现有 Pi、Cube、权限和排序回归由 `npm run verify:all` 验收。
+进阶开发使用同一套[十月华东样本答案](./october-east.json)和[独立 MySQL SQL](./october-east.sql)对账。在已经运行的本地样本环境执行 `npm run sales:setup`，然后执行 `npm run verify:sales-baseline`。只读账号查询十月华东键盘的两笔明细，销售总额为 300.00 元，净收入为 285.00 元，华东全部商品净收入为 1536.00 元。结束时间为上海时区 11 月 1 日零点，排除 11 月成交的键盘订单。实际结果、SQL 和样本文件摘要保存在 `.pi-local/sales-baseline.json`。现有 Pi、Cube、权限和排序回归由 `npm run verify:all` 验收。
 
-[独立题库](./sales-cases.json)的每个案例指定测试身份范围、提问顺序以及预期结果、澄清或拒绝。查数由只读 PostgreSQL 查询生成标准结果，比较指标、行和金额，另外验证统计区间、分组和排序。与[提示词示例](../config/sales-exemplars.json)重复的问句会在加载时被拦截。加入新题时还应由人工检查同义改写，避免把训练题带进独立评测。
+[独立题库](./sales-cases.json)的每个案例指定测试身份范围、提问顺序以及预期结果、澄清或拒绝。查数由只读 MySQL 查询生成标准结果，比较指标、行和金额，另外验证统计区间、分组和排序。与[提示词示例](../config/sales-exemplars.json)重复的问句会在加载时被拦截。加入新题时还应由人工检查同义改写，避免把训练题带进独立评测。
 
-先启动本地 Cube 和 PostgreSQL 样本环境，并生成销售 Catalog。真实三组对照还需要设置 `MILVUS_URL`、准备中文向量模型、发布指标目录，并用下面的命令建立独立的 Few-shot 示例索引。
+先启动本地 Cube 和 MySQL 样本环境，并生成销售 Catalog。真实三组对照还需要设置 `MILVUS_URL`、准备中文向量模型、发布指标目录，并用下面的命令建立独立的 Few-shot 示例索引。
 
 ```powershell
 npm run eval:sales
@@ -106,7 +97,7 @@ npm run eval:sales -- --suite regression --live --strict
 `node --env-file=.env scripts/publish-sales-months.mjs 前一批次 新批次 2026-10 2026-11`。
 日期更正需同时提供新旧月份。维表更新或来源只能提供整批编号时使用 all，或继续原批次发布。新批次号应唯一；调用方持久记录待发布事件并按提交顺序重试。首次从普通批次切换时所有结果刷新一次。缓存一致性从版本成功发布起算。
 
-本地销售写入方可安装 db/fixtures/005-sales-release.sql，在修改明细的同一 PostgreSQL 事务调用 sales_release.enqueue(前一批次, 新批次, 月份数组)。初始化时前一批次取当前 Redis 数据版本，批次 ID 全局唯一。数据和待发布事件一起提交或一起回滚。运行 node --env-file=.env scripts/drain-sales-releases.mjs 按顺序投递，投递成功才确认；Redis 暂停时保留事件，恢复后重跑。此脚本面向本地 Compose 环境。尚未投递的事件存在缓存延迟，由调度频率和故障恢复时间决定。
+本地销售写入方可安装 db/mysql/004-sales-release.sql，在修改明细的同一 MySQL 事务调用 CALL sales.enqueue_release(前一批次, 新批次, JSON_ARRAY('2026-10'))。初始化时前一批次取当前 Redis 数据版本，批次 ID 全局唯一。数据和待发布事件一起提交或一起回滚。运行 node --env-file=.env scripts/drain-sales-releases.mjs 按顺序投递，投递成功才确认；Redis 暂停时保留事件，恢复后重跑。此脚本面向本地 Compose 环境。尚未投递的事件存在缓存延迟，由调度频率和故障恢复时间决定。
 
 ## 60 题销售验收与性能基线
 

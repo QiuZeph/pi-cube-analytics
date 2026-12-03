@@ -6,7 +6,7 @@ const [expected, revision, ...months] = process.argv.slice(2);
 assert(expected && revision && expected !== revision && months.length, "参数：前一批次 新批次 YYYY-MM ... 或 all");
 assert(months.every(m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m)) || months.join() === "all");
 assert(process.env.ANALYTICS_REDIS_URL);
-const client = createClient({ url: process.env.ANALYTICS_REDIS_URL });
+const client = createClient({ url: process.env.ANALYTICS_REDIS_URL, socket: { connectTimeout: 3000, reconnectStrategy: false } });
 await client.connect();
 try {
   const key = "analytics:sales:data-version";

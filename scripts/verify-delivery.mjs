@@ -21,9 +21,7 @@ function run(label, args, env = {}) {
 
 run("双索引构建、发布、在途查询和回滚", ["--test", "tests/catalog-cutover.test.mjs"], { VERIFY_CATALOG_CUTOVER: "1" });
 run("Pi 和 MCP 商品排名、区域隔离和独立 SQL 对账", ["scripts/verify-mcp.mjs"]);
-run("Redis 真实数据变更、撤权和断线回源", ["--test", "tests/redis-release-regression.test.mjs"], {
-  VERIFY_REDIS_RELEASE: "1", CUBE_URL: "http://127.0.0.1:4402", ANALYTICS_REDIS_URL: "redis://127.0.0.1:16390",
-});
+run("Redis 真实数据变更、撤权和断线回源", ["scripts/verify-mysql-guards.mjs"]);
 run("检索服务故障及同版本精确检索", ["--test", "tests/released-search-outage.test.mjs"], { VERIFY_SEARCH_OUTAGE: "1" });
 const output = new URL("../.pi-local/", import.meta.url);
 await mkdir(output, { recursive: true });

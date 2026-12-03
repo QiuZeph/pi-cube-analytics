@@ -1,10 +1,8 @@
 cubes:
   - name: policy_rows
     sql: |
-      SELECT * FROM (VALUES
-        ('east-1', 'east', 'fictional-east'),
-        ('south-1', 'south', 'fictional-south')
-      ) AS fixture(id, region, sensitive_code)
+      SELECT 'east-1' AS id, 'east' AS region, 'fictional-east' AS sensitive_code
+      UNION ALL SELECT 'south-1', 'south', 'fictional-south'
     dimensions:
       - name: id
         sql: id
