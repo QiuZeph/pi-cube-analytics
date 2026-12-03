@@ -4,8 +4,8 @@ import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { runPostgres, withOrdersLock } from "./verification/postgres.ts";
-import { queryStillBlocked, reconcileQuery, verifyStatementEnded, waitForBlockedQuery, withSameNameCustomers } from "./verification/stage2-postgres.mjs";
+import { queryStillBlocked, runMysql, verifyStatementEnded, waitForBlockedQuery, withOrdersLock } from "./verification/mysql.ts";
+import { reconcileQuery, withSameNameCustomers } from "./verification/stage2-mysql.mjs";
 
 const live = process.argv.includes("--live");
 const project = fileURLToPath(new URL("../", import.meta.url));
@@ -83,7 +83,7 @@ function values(calls, expected, scope, verify) {
   const amounts = result.rows.map((row) => row[result.columns.at(-1).key]).sort();
   assert.deepEqual(amounts, [...expected].sort());
   verify?.(result);
-  history.at(-1).postgres = reconcileQuery(result, scope);
+  history.at(-1).mysql = reconcileQuery(result, scope);
 }
 
 const deadline = setTimeout(() => {
@@ -136,7 +136,7 @@ try {
       assert.ok(!calls.some(({ result }) => result?.kind === "result"), "同名客户未选择时不可汇总金额");
       values(await ask("2"), ["7.00"], { metric: net.metric, customer: ids[1], time: october });
     });
-    assert.equal(runPostgres("SELECT count(*) FROM public.orders;", true), "3");
+    assert.equal(runMysql("SELECT count(*) FROM public.orders;", true), "3");
 
     await command("new_session");
     const grain = await ask("按下单时间查 2026 年 10 月净收入");
@@ -144,7 +144,9 @@ try {
     values(await ask("按月"), ["145.00"], { metric: net.metric, groupBy: ["order_date"], time: october, granularity: "month" });
 
     await command("new_session");
-    const statementTimeout = runPostgres("SHOW statement_timeout;", true);
+    const [lockWaitTimeoutSeconds, maxExecutionTimeMs] = runMysql(
+      "SELECT @@GLOBAL.lock_wait_timeout, @@GLOBAL.max_execution_time;", true,
+    ).split("\t").map(Number);
     await withOrdersLock(async (lockPid) => {
       let pid;
       let abortAt;
@@ -164,10 +166,10 @@ try {
       await verifyStatementEnded(pid, lockPid);
       history.at(-1).cancellation = {
         requestId: stopped.requestId, serverCancellation: stopped.serverCancellation, clientMs,
-        postgresPid: pid, activeAfterAck, postgresEndedWhileLockHeld: true,
-        postgresEndedMs: Math.round(performance.now() - abortAt), statementTimeout,
+        mysqlPid: pid, activeAfterAck, mysqlEndedWhileLockHeld: true,
+        mysqlEndedMs: Math.round(performance.now() - abortAt), lockWaitTimeoutSeconds, maxExecutionTimeMs,
       };
-      console.log("已分别验收 Pi 停止等待、Cube 撤销和 PostgreSQL 语句结束");
+      console.log("已验收 Pi 停止等待及 Cube 撤销确认。MySQL 语句在验收锁保持期间结束。");
     });
   }
   const report = new URL(live ? "../.pi-local/stage2-live.json" : "../.pi-local/stage2-verification.json", import.meta.url);

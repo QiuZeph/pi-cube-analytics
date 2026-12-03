@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { exactAmount } from "./verification/stage3-postgres.mjs";
+import { exactAmount } from "./verification/stage3-mysql.mjs";
 
 const origin = new URL("https://" + (process.env.PILOT_DOMAIN || "localhost") + ":" + (process.env.PILOT_PORT || "8443")).origin;
 const users = JSON.parse(process.env.ANALYTICS_HTTP_LOCAL_USERS);

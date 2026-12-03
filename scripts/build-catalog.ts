@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { businessReader } from "./verification/mysql.ts";
 import { isDeepStrictEqual } from "node:util";
 import { catalogProfile } from "../src/infrastructure/cube/catalog-profile.ts";
 import { buildCatalog, writeCatalogSnapshot } from "../src/infrastructure/cube/catalog.ts";
@@ -15,16 +14,12 @@ function requireEnv(name: string) {
   return value;
 }
 
-function salesProducts(): { id: string; label: string }[] {
-  const rows = execFileSync("docker", [
-    "compose", "--env-file", ".env", "-f", "deploy/compose.yaml", "exec", "-T", "postgres", "sh", "-c",
-    'PGPASSWORD="$PG_READER_PASSWORD" exec psql -h 127.0.0.1 -U analytics_reader -d analytics -XqAt -v ON_ERROR_STOP=1',
-  ], {
-    cwd: fileURLToPath(new URL("../", import.meta.url)),
-    input: "SELECT coalesce(json_agg(json_build_object('id', product_id, 'label', product_name) ORDER BY product_id), '[]') FROM sales.products;\n",
-    encoding: "utf8", windowsHide: true, timeout: 10000,
-  });
-  return JSON.parse(rows);
+async function salesProducts(): Promise<{id:string;label:string}[]> {
+  const db = businessReader();
+  try {
+    const [rows] = await db.query("SELECT product_id AS id, product_name AS label FROM sales.products ORDER BY product_id");
+    return rows as {id:string;label:string}[];
+  } finally { await db.end(); }
 }
 
 async function manageRelease(args: string[]) {
@@ -39,7 +34,7 @@ async function manageRelease(args: string[]) {
       case "stage": {
         const { config } = catalogProfile("sales");
         const catalog = buildCatalog(config, await createLocalCubeClient().meta());
-        const snapshot = makeReleaseSnapshot(catalog, requireEnv("CUBE_MODEL_VERSION"), salesProducts());
+        const snapshot = makeReleaseSnapshot(catalog, requireEnv("CUBE_MODEL_VERSION"), await salesProducts());
         await store.stage(id, snapshot);
         break;
       }

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
-import { runPostgres } from "./verification/postgres.ts";
+import { businessReader } from "./verification/mysql.ts";
 import { caseDigest, loadSalesCases, referenceSql, scoreTurn, selectCases, summarize } from "./evaluation/sales.mjs";
 
 const { values } = parseArgs({ options: {
@@ -20,17 +20,20 @@ const runId = randomUUID();
 const artifacts = new URL("../.pi-local/evaluation/", import.meta.url);
 const reportFile = new URL(values.suite + "-" + runId + ".json", artifacts);
 
-function readReference() {
-  return selected.flatMap((item) => item.turns.flatMap(({ expect }, index) => {
-    if (expect.type !== "result") return [];
-    const sql = referenceSql(item, expect);
-    const rows = JSON.parse(runPostgres("BEGIN READ ONLY; SELECT coalesce(json_agg(r), '[]'::json) FROM ("
-      + sql + ") r; COMMIT;", true));
-    return [{ key: item.id + ":" + index, sql, rows }];
-  }));
+async function readReference() {
+  const db = businessReader();
+  const references = [];
+  try {
+    for (const item of selected) for (const [index, {expect}] of item.turns.entries()) {
+      if (expect.type !== "result") continue;
+      const sql = referenceSql(item, expect, "mysql");
+      const [rows] = await db.query(sql);
+      references.push({key: item.id + ":" + index, sql, rows});
+    }
+    return references;
+  } finally { await db.end(); }
 }
-
-const references = readReference();
+const references = await readReference();
 const answers = new Map(references.map((item) => [item.key, item.rows]));
 const report = { version: 1, runId, live: !!values.live, suite: values.suite, fixedNow,
   ...(values.live ? { provider: "deepseek", model } : {}), references, arms: [] };
@@ -83,7 +86,7 @@ if (values.live) {
         session.dispose();
       }
     }
-    assert.deepEqual(readReference(), references, "评测期间 PostgreSQL 基线改变。");
+    assert.deepEqual(await readReference(), references, "评测期间 MySQL 基线改变。");
     const versions = new Set(turns.flatMap(({ catalogVersion }) => catalogVersion ? [catalogVersion] : []));
     assert.equal(versions.size, 1, "评测需要同一版本的 Catalog 和可用追踪。");
     report.arms.push({ fewShot, catalogVersion: [...versions][0], summary: summarize(turns), turns });

@@ -7,18 +7,10 @@ import { createLocalAuth } from "../src/adapters/http/identity-config.ts";
 import { createAnalyticsServer } from "../src/adapters/http/server.ts";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
 import stage4HttpModel from "../tests/fixtures/stage4-http-model.ts";
-import { runPostgres, withOrdersLock } from "./verification/postgres.ts";
-import { exactAmount } from "./verification/stage3-postgres.mjs";
+import { waitForBlockedQuery, withOrdersLock } from "./verification/mysql.ts";
+import { exactAmount, mysqlGrossByRegion } from "./verification/stage3-mysql.mjs";
 
-const expected = new Map(JSON.parse(runPostgres(`
-  SELECT json_agg(json_build_array(o.region_id, s.amount::text)) FROM (
-    SELECT o.region_id, sum(i.quantity * i.unit_price) AS amount
-    FROM sales.order_items i JOIN sales.orders o USING (order_id)
-    WHERE o.order_date >= TIMESTAMP '2026-10-01' AT TIME ZONE 'Asia/Shanghai'
-      AND o.order_date < TIMESTAMP '2026-11-01' AT TIME ZONE 'Asia/Shanghai'
-    GROUP BY o.region_id
-  ) s JOIN sales.regions o USING (region_id);
-`, true)));
+const expected = new Map((await mysqlGrossByRegion()).map((row) => [row["region.id"], row.gross_revenue]));
 const batchId = randomBytes(8).toString("hex");
 const users = ["east", "south"].map((region) => ({
   subject: "stage4-" + region + "-" + batchId, regions: [region], accessTags: ["sales"], token: randomBytes(32).toString("base64url"),
@@ -101,9 +93,7 @@ try {
       const response = await send(users[0], "/api/sessions/" + sessions[0] + "/ask", question,
         AbortSignal.any([disconnect.signal, AbortSignal.timeout(15000)]));
       assert.equal(response.status, 200);
-      const blocked = await until(() => runPostgres("SELECT EXISTS (SELECT FROM pg_stat_activity "
-        + "WHERE usename = 'analytics_reader' AND " + lockPid + " = ANY(pg_blocking_pids(pid)));") === "t");
-      assert.ok(blocked, "未观测到正在数据库中等待的查询");
+      await waitForBlockedQuery(lockPid, "sales");
       disconnect.abort();
       const tracePath = new URL("trace.jsonl", sessionDirectory(0));
       const trace = await until(async () => (await readFile(tracePath, "utf8")).trim().split(/\r?\n/u)

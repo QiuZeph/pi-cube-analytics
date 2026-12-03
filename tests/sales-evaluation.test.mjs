@@ -15,7 +15,7 @@ const event = { type: "result", rows, metric: { id: "net_revenue" },
 test("reference SQL uses the authorized region and a half-open Shanghai interval", () => {
   const sql = referenceSql(sample, expect);
   assert.match(sql, /o\.region_id IN \('east'\)/);
-  assert.match(sql, /o\.order_date < TIMESTAMP '2026-11-01'/);
+  assert.match(sql, /o\.order_date < CONVERT_TZ\('2026-11-01','\+08:00','\+00:00'\)/);
   assert.match(sql, /quantity \* i\.unit_price - i\.discount_amount/);
   assert.throws(() => referenceSql({ ...sample, regions: ["invalid'"] }, expect));
 });

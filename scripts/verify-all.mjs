@@ -10,7 +10,7 @@ const live = args.includes("--live");
 const checks = [
   { label: "TypeScript 类型检查", args: ["node_modules/typescript/bin/tsc", "--project", "tsconfig.json"], timeout: 120_000 },
   { label: "自动化测试", args: ["--test"], timeout: 120_000 },
-  { label: "阶段一：Cube 与 PostgreSQL 对账", args: ["--env-file=.env", "scripts/verify-stage1.ts"], timeout: 120_000 },
+  { label: "阶段一：Cube 与 MySQL 对账", args: ["--env-file=.env", "scripts/verify-stage1.ts"], timeout: 120_000 },
   { label: "销售十月独立 SQL 基线", args: ["--env-file=.env", "scripts/verify-sales-baseline.mjs"], timeout: 30_000 },
   { label: "阶段二：终端问数与多轮状态", args: ["--env-file=.env", "scripts/verify-stage2.mjs"], timeout: 120_000 },
   { label: "阶段三：销售分析与 Few-shot 评测", args: ["--env-file=.env", "scripts/verify-stage3.mjs"], timeout: 180_000 },

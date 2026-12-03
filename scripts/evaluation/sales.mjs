@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { exactAmount } from "../verification/stage3-postgres.mjs";
+import { exactAmount } from "../verification/stage3-mysql.mjs";
 
 const region = z.enum(["east", "north", "south"]);
 const date = z.iso.date();
@@ -96,11 +96,11 @@ export function referenceSql(item, raw) {
   if (expected.region) assert.ok(regions.includes(expected.region), "标准查询区域必须在身份范围内。");
   const chosen = expected.region ? [expected.region] : regions;
   const dollars = "i.quantity * i.unit_price" + (metric === "net_revenue" ? " - i.discount_amount" : "");
-  const bucket = "date_trunc('month', o.order_date AT TIME ZONE 'Asia/Shanghai')";
+  const bucket = "DATE_FORMAT(CONVERT_TZ(o.order_date,'+00:00','+08:00'),'%Y-%m-01T00:00:00.000')";
   const projection = {
     total: "", region: 'r.region_id AS "region.id", r.region_name AS "region.name", ',
     product: 'p.product_id AS "product.id", p.product_name AS "product.name", ',
-    month: "to_char(" + bucket + ", 'YYYY-MM-DD\"T\"HH24:MI:SS.MS') AS order_date, ",
+    month: bucket + " AS order_date, ",
   }[group];
   const joins = {
     total: "", region: " JOIN sales.regions r ON r.region_id = o.region_id",
@@ -112,15 +112,15 @@ export function referenceSql(item, raw) {
     month: " GROUP BY " + bucket + " ORDER BY " + bucket,
   }[group];
   const scopeSql = chosen.map(id => "'" + id + "'").join(", ");
+  const interval = " AND o.order_date >= CONVERT_TZ('" + start + "','+08:00','+00:00')"
+    + " AND o.order_date < CONVERT_TZ('" + endExclusive + "','+08:00','+00:00')";
   const winner = "SELECT o.region_id FROM sales.order_items i JOIN sales.orders o ON o.order_id=i.order_id"
-    + " WHERE o.region_id IN (" + scopeSql + ") AND o.order_date >= TIMESTAMP '" + start + "' AT TIME ZONE 'Asia/Shanghai'"
-    + " AND o.order_date < TIMESTAMP '" + endExclusive + "' AT TIME ZONE 'Asia/Shanghai'"
+    + " WHERE o.region_id IN (" + scopeSql + ")" + interval
     + " GROUP BY o.region_id ORDER BY sum(" + dollars + "), o.region_id LIMIT 1";
-  return 'SELECT ' + projection + 'sum(' + dollars + ')::numeric(38,2)::text AS "' + metric + '"'
+  const filter = expected.lowestRegion ? "= (" + winner + ")" : "IN (" + scopeSql + ")";
+  return 'SELECT ' + projection + 'CAST(sum(' + dollars + ') AS DECIMAL(38,2)) AS "' + metric + '"'
     + " FROM sales.order_items i JOIN sales.orders o ON o.order_id = i.order_id" + joins
-    + " WHERE o.region_id IN (" + (expected.lowestRegion ? winner : scopeSql) + ")"
-    + " AND o.order_date >= TIMESTAMP '" + start + "' AT TIME ZONE 'Asia/Shanghai'"
-    + " AND o.order_date < TIMESTAMP '" + endExclusive + "' AT TIME ZONE 'Asia/Shanghai'" + order;
+    + " WHERE o.region_id " + filter + interval + order;
 }
 
 const groups = { total: [], product: ["product"], region: ["region"], month: ["order_date"] };

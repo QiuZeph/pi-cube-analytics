@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import examples from "../config/sales-exemplars.json" with { type: "json" };
-import { checkExampleEvidence, exactAmount, postgresAnswers, postgresExampleAnswers } from "./verification/stage3-postgres.mjs";
+import { checkExampleEvidence, exactAmount, mysqlAnswers, mysqlExampleAnswers } from "./verification/stage3-mysql.mjs";
 import { redact, startPi } from "./verification/stage3-rpc.mjs";
 
 const fixedNow = "2026-11-30T12:00:00Z";
@@ -29,7 +29,7 @@ function checkRows(result, answer, expected) {
 
 function assertSameRows(actual, expected, metric) {
   const normalizeAmounts = (rows) => rows.map((row) => ({ ...row, [metric]: exactAmount(row[metric]) }));
-  assert.deepEqual(normalizeAmounts(actual), normalizeAmounts(expected), "查询结果的行、排序或金额与独立 PostgreSQL 不一致");
+  assert.deepEqual(normalizeAmounts(actual), normalizeAmounts(expected), "查询结果的行、排序或金额与独立 MySQL 不一致");
 }
 
 function checkRefusal(turn, code, answerPattern, message) {
@@ -286,16 +286,16 @@ async function main() {
   const output = new URL("../.pi-local/", import.meta.url);
   await mkdir(output, { recursive: true });
   const runId = randomUUID();
-  const answers = postgresAnswers();
+  const answers = await mysqlAnswers();
   assert.ok(Object.values(answers).every(({ rows }) => rows.length > 0), "销售演示数据不完整，请先导入样本");
-  const exampleEvidence = checkExampleEvidence(examples, postgresExampleAnswers());
+  const exampleEvidence = checkExampleEvidence(examples, await mysqlExampleAnswers());
   console.log("Few-shot 示例 SQL 对账 " + exampleEvidence.length + "/" + exampleEvidence.length);
   const arms = [];
   for (const fewShot of [false, true]) {
     const name = fewShot ? "on" : "off";
     console.log("\nFew-shot " + name.toUpperCase());
     arms.push(await runArm({ live, fewShot, answers, traceUrl: new URL("stage3-" + runId + "-" + name + ".jsonl", output) }));
-    assert.deepEqual(postgresAnswers(), answers, "评测期间 PostgreSQL 基准结果变化，请重试");
+    assert.deepEqual(await mysqlAnswers(), answers, "评测期间 MySQL 基准结果变化，请重试");
   }
   const [off, on] = arms;
   assert.deepEqual(on.model, off.model, "A/B 必须使用同一模型配置");
@@ -313,7 +313,7 @@ async function main() {
   if (live) console.log("Few-shot ON 与 OFF 的 EX 相差 " + deltaPercentagePoints + " 个百分点（ON 减 OFF）");
   const report = new URL(live ? "stage3-live.json" : "stage3-verification.json", output);
   await writeFile(report, JSON.stringify({
-    runId, live, fixedNow, timezone: "Asia/Shanghai", postgres: answers, exampleEvidence, arms, deltaPercentagePoints,
+    runId, live, fixedNow, timezone: "Asia/Shanghai", mysql: answers, exampleEvidence, arms, deltaPercentagePoints,
   }, null, 2) + "\n");
   console.log("评测记录 " + fileURLToPath(report));
   if (!live && arms.some(({ correct, total, checksPassed, totalChecks }) => correct !== total || checksPassed !== totalChecks)) {

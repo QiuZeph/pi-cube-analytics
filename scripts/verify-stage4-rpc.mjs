@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { analyticsRpcProcess, PiRpcClient } from "../src/adapters/pi/rpc-client.ts";
-import { exactAmount, postgresAnswers } from "./verification/stage3-postgres.mjs";
+import { exactAmount, mysqlAnswers } from "./verification/stage3-mysql.mjs";
 import { redact } from "./verification/stage3-rpc.mjs";
 
 const questions = [
@@ -28,7 +28,7 @@ async function verify() {
     ANALYTICS_FEW_SHOT: "0",
     ANALYTICS_TRACE_PATH: fileURLToPath(new URL("../.pi-local/stage4-rpc-verification.jsonl", import.meta.url)),
   };
-  const expected = postgresAnswers();
+  const expected = await mysqlAnswers();
   const client = new PiRpcClient(analyticsRpcProcess(env, fixture));
   try {
     const { data: before, id: stateRequestId } = await client.command({ type: "get_state" });
@@ -57,9 +57,9 @@ async function verify() {
       assert.ok(result.requestId, "工具结果应有 Cube 请求号。");
       assert.equal(result.state.region, region);
       assert.deepEqual(result.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
-      assert.ok(expected[region].rows.length > 0, "PostgreSQL 基准销售数据为空。");
-      assert.deepEqual(normalizeAmounts(result.rows), normalizeAmounts(expected[region].rows), "RPC 结果与独立 PostgreSQL 不一致。");
-      console.log(`通过 ${question} Pi 请求 ${turn.response.id} · ${result.rows.length} 行与 PostgreSQL 一致`);
+      assert.ok(expected[region].rows.length > 0, "MySQL 基准销售数据为空。");
+      assert.deepEqual(normalizeAmounts(result.rows), normalizeAmounts(expected[region].rows), "RPC 结果与独立 MySQL 不一致。");
+      console.log(`通过 ${question} Pi 请求 ${turn.response.id} · ${result.rows.length} 行与 MySQL 一致`);
     }
     const { data: after } = await client.command({ type: "get_state" });
     assert.equal(after.sessionId, before.sessionId);

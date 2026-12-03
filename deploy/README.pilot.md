@@ -1,6 +1,6 @@
 # HTTPS 测试环境
 
-测试环境在独立的 `pi-cube-pilot` Compose 项目运行。Caddy 接收 HTTPS 请求，`/api/sessions` 交给 Agent，`/mcp` 交给 MCP 服务。Agent 和 MCP 共用一个 Node.js 镜像，均以普通用户运行。PostgreSQL、Cube 和应用之间通过容器网络访问，宿主机只发布网关端口。
+测试环境在独立的 `pi-cube-pilot` Compose 项目运行。Caddy 接收 HTTPS 请求，`/api/sessions` 交给 Agent，`/mcp` 交给 MCP 服务。Agent 和 MCP 共用一个 Node.js 镜像，均以普通用户运行。MySQL、Cube 和应用之间通过容器网络访问，宿主机只发布网关端口。
 
 ## 启动
 
@@ -14,7 +14,7 @@ docker compose @pilotCompose up -d --wait --wait-timeout 150
 docker compose @pilotCompose ps --all
 ```
 
-PostgreSQL 在首次初始化数据卷时导入销售样本。Cube 就绪后，`catalog-init` 生成并写入销售 Catalog，然后退出。Agent 和 MCP 用只读方式挂载该 Catalog。两个应用的健康检查依赖 Cube 就绪；Caddy 等两个应用健康后再启动。
+MySQL 在首次初始化数据卷时导入销售样本。Cube 就绪后，`catalog-init` 生成并写入销售 Catalog，然后退出。Agent 和 MCP 用只读方式挂载该 Catalog。两个应用的健康检查依赖 Cube 就绪；Caddy 等两个应用健康后再启动。
 
 ## HTTPS 验收
 
@@ -38,7 +38,7 @@ $requestId = $report.checks[0].requestId
 docker compose @pilotCompose exec -T agent grep -rFl -- $requestId /app/.pi-local/host
 ```
 
-网关日志可以核对访问路径和状态码。Agent 的追踪文件可以按请求号找到查询条件和 Cube 调用记录。PostgreSQL 数据、Agent 追踪、Catalog 和测试 CA 都保存在 Compose 数据卷。
+网关日志可以核对访问路径和状态码。Agent 的追踪文件可以按请求号找到查询条件和 Cube 调用记录。MySQL 数据、Agent 追踪、Catalog 和测试 CA 都保存在 Compose 数据卷。
 
 ## 发布和回滚
 

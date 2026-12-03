@@ -2,22 +2,24 @@
 
 > 基于 Pi 与 Cube 的自然语言问数系统，面向销售和运营人员。
 
-日常查数时，销售和运营人员可以直接提出业务问题，例如「每个客户的净收入是多少？」。系统识别要查的指标、分组和筛选条件，调用 Cube 按预先定义的口径查询 PostgreSQL，返回结果表格，并附上计算规则和统计范围。
+日常查数时，销售和运营人员可以直接提出业务问题，例如「每个客户的净收入是多少？」。系统识别要查的指标、分组和筛选条件，调用 Cube 按预先定义的口径查询 MySQL，返回结果表格，并附上计算规则和统计范围。
 
 比如，用户只说「收入」，系统会先确认是销售总额还是净收入。用户确认后，还可以接着问「只看张三呢？」。系统沿用上一轮的指标，只更新客户筛选条件。
 
+当前数据库、已验证入口及历史脚本迁移清单见 [MySQL 统一存储与教程对齐](./evaluation/MYSQL-ALIGNMENT.md)。下文的 PostgreSQL 验收记录对应旧版本。
+
 ## 开发进度
 
-销售域已跑通 Pi 终端、SDK/HTTP/SSE、RPC 和 MCP 结构化查询。Cube 按指标 View 生成 SQL，PostgreSQL 执行查询。MySQL 管理目录发布，Milvus 检索指标和维度语义，Elasticsearch 查商品与区域，Redis 缓存已授权的销售查询结果。模型使用 DeepSeek API。
+销售域已跑通 Pi 终端、SDK/HTTP/SSE、RPC 和 MCP 结构化查询。Cube 按指标 View 生成 SQL，MySQL 同时承载业务表和目录发布数据，Milvus 检索指标和维度语义，Elasticsearch 查商品与区域，Redis 缓存已授权的销售查询结果。模型使用 DeepSeek API。
 
 本地交付验收以同一道商品排名题对照 Pi、MCP 和独立 SQL，并串联双索引发布、目录回滚、缓存失效和依赖故障。真实模型、性能和权限的实测数据及环境限制集中记录在下列文件。
 
 - [项目逐字稿](./evaluation/PROJECT-WALKTHROUGH.md)
 - [评测与验收重跑](./evaluation/README.md)
 - [直接生成 SQL 对照](./evaluation/TEXT2SQL.md) · [澄清失败复盘](./evaluation/CLARIFICATION-REVIEW.md)
-- [PostgreSQL 与 Redis 性能对照](./db/SALES-PERFORMANCE.md) · [运行监控与评测看板](./evaluation/operations.md)
+- [MySQL 索引与 Redis 性能对照](./db/SALES-PERFORMANCE.md) · [运行监控与评测看板](./evaluation/operations.md)
 
-已完成 Pi 启动验证、Cube 与 PostgreSQL 对账、终端问数和销售分析。终端支持指标搜索、口径澄清、真实查数、会话恢复、商品排名和两步查询。
+已完成 Pi 启动验证、Cube 与 MySQL 对账、终端问数和销售分析。终端支持指标搜索、口径澄清、真实查数、会话恢复、商品排名和两步查询。
 
 项目启动器为 Pi 指定自己的配置目录 `.pi-local/` 和问数提示词。发布包依赖固定在 Pi 1.7.0，同版本的官方源码用于读代码和调试。
 
@@ -38,17 +40,17 @@ npm run verify:all -- --live
 启动 Docker Desktop，在项目根目录创建本地 `.env`。从 [配置模板](./.env.example) 复制，给三个密码或密钥分别填入自己的随机值。在 PowerShell 中也可以用下面的命令生成；如果 `.env` 已存在，命令会保留它。
 
 ~~~powershell
-node -e 'const fs=require("node:fs");const {randomBytes}=require("node:crypto");if(!fs.existsSync(".env")){const keys=["PG_ADMIN_PASSWORD","PG_READER_PASSWORD","CUBEJS_API_SECRET"];fs.writeFileSync(".env",["CUBE_PORT=4000",...keys.map(k=>k+"="+randomBytes(32).toString("hex"))].join("\n")+"\n",{flag:"wx"});}'
+node -e 'const fs=require("node:fs");const {randomBytes}=require("node:crypto");if(!fs.existsSync(".env")){const keys=["MYSQL_ADMIN_PASSWORD","MYSQL_READER_PASSWORD","CUBEJS_API_SECRET"];fs.writeFileSync(".env",["CUBE_PORT=4000",...keys.map(k=>k+"="+randomBytes(32).toString("hex"))].join("\n")+"\n",{flag:"wx"});}'
 docker compose --env-file .env -f deploy/compose.yaml up -d --wait
 npm run catalog:build
 npm run verify:stage1
 npm test
 ~~~
 
-- [Compose](./deploy/compose.yaml) 启动 Cube Core 1.8.35 和 PostgreSQL 17.7。Cube 默认监听本机 `127.0.0.1:4000`，PostgreSQL 在 Compose 网络内可达。两者与其他 Compose 项目分别管理。
-- [建表与授权](./db/init/001-schema.sql) 和 [三笔订单](./db/init/002-seed.sql) 随 PostgreSQL 新数据卷初始化。Cube 用只读账号连接，Cube REST 调用使用本地签发的短期 JWT。
+- [Compose](./deploy/compose.yaml) 启动 Cube Core 1.8.35 和 MySQL 8.4。Cube 默认监听本机 `127.0.0.1:4000`，MySQL 默认映射至本机 33317。两者与其他 Compose 项目分别管理。
+- [建表与授权](./db/init/001-schema.sql) 和 [三笔订单](./db/init/002-seed.sql) 为历史基准。当前 MySQL 初始化见 db/mysql/002-business.sql 和 003-demo.sql。Cube 用只读账号连接，Cube REST 调用使用本地签发的短期 JWT。
 - [订单模型](./cube/model/cubes/orders.yml) 和 [客户模型](./cube/model/cubes/customers.yml) 定义销售总额、净收入、客户分组和关联关系。Catalog 用 Cube 的 `/meta` 和[业务配置](./config/catalog.zh-CN.json)生成 `catalog/latest.json`。版本取自有效目录内容，目录生成失败时保留上次文件。
-- [验收脚本](./scripts/verify-stage1.ts) 先校验磁盘上的 `catalog/latest.json` 与当前配置及 Cube `/meta` 一致，再按快照中的成员比对 PostgreSQL 标准 SQL 与 Cube `/load`。十月按上海时间从 10 月 1 日凌晨起算，到 11 月 1 日凌晨为止，月末微秒级订单也纳入对账。脚本把实际请求、结果和快照版本保存到 `.pi-local/stage1-verification.json`。
+- [验收脚本](./scripts/verify-stage1.ts) 先校验磁盘上的 `catalog/latest.json` 与当前配置及 Cube `/meta` 一致，再按快照中的成员比对 MySQL 标准 SQL 与 Cube `/load`。十月按上海时间从 10 月 1 日凌晨起算，到 11 月 1 日凌晨为止，月末微秒级订单也纳入对账。脚本把实际请求、结果和快照版本保存到 `.pi-local/stage1-verification.json`。
 
 | 验收场景 | 销售总额（元） | 净收入（元） |
 |---|---:|---:|
@@ -86,7 +88,7 @@ npm run ask
 | 去掉客户筛选 | 张三 90 元、李四 55 元 |
 | 新问题，销售总额是多少 | 240 元 |
 
-会话保存在 `.pi-local/`。输入 `/resume` 可恢复会话，用 `/tree` 回到对应分支。澄清时回复「取消」可结束本题。查询进行中可按 Esc，客户端会停止等待并按请求号尝试撤销 Cube 队列任务。Cube 连接的 `CUBEJS_DB_QUERY_TIMEOUT` 将已经提交到 PostgreSQL 的单条语句限制在 10 秒。当前练习入口使用本地 `sales` 查询范围。
+会话保存在 `.pi-local/`。输入 `/resume` 可恢复会话，用 `/tree` 回到对应分支。澄清时回复「取消」可结束本题。查询进行中可按 Esc，客户端会停止等待并按请求号尝试撤销 Cube 队列任务。MySQL 分别为元数据锁等待和只读 SELECT 配置 10 秒超时。
 
 如果澄清时没能保存完整草稿，系统会保留原问题。选定口径后，先核对重新整理出的查询范围，再回复「确认执行」。如果确认后有个字段校验失败，可以修正该字段并继续，已经确认的口径和其他条件会保留。
 
@@ -97,9 +99,9 @@ npm run verify:stage2
 npm run verify:stage2 -- --live
 ~~~
 
-两条阶段 2 验收命令均查询真实 Cube 和 PostgreSQL。第一条用固定的测试模型验证工具顺序、分支恢复、同名客户、时间粒度和在途取消，第二条用 DeepSeek 验证主流程。每轮成功查询都用独立 SQL 核对指标、条件、客户、金额和结果行。工具调用与对账结果分别保存到 `.pi-local/stage2-verification.json` 和 `.pi-local/stage2-live.json`。
+两条阶段 2 验收命令均查询真实 Cube 和 MySQL。第一条用固定的测试模型验证工具顺序、分支恢复、同名客户、时间粒度和在途取消，第二条用 DeepSeek 验证主流程。每轮成功查询都用独立 SQL 核对指标、条件、客户、金额和结果行。工具调用与对账结果分别保存到 `.pi-local/stage2-verification.json` 和 `.pi-local/stage2-live.json`。
 
-取消用例临时锁住本地练习库的订单表，观测一个真实 SQL 在锁上等待。报告分别记录 Pi 停止等待的耗时、Cube 的队列撤销确认和 PostgreSQL 语句结束的耗时。当前 PostgreSQL 驱动在队列撤销后仍可能执行已经提交的语句，直到 10 秒超时。验收结束会释放锁并清理同名客户的临时测试数据。
+取消用例临时锁住本地练习库的订单表，观测一个真实 SQL 在锁上等待。报告分别记录 Pi 停止等待的耗时、Cube 的队列撤销确认和 MySQL 语句结束的耗时。当前 MySQL 驱动在队列撤销后仍可能执行已经提交的语句，直到 10 秒超时。验收结束会释放锁并清理同名客户的临时测试数据。
 
 ### 代码阅读路线
 
@@ -110,7 +112,7 @@ npm run verify:stage2 -- --live
 
 ## 第 3 阶段 · 销售分析与评测
 
-在阶段 1 的服务已经启动后导入首批样本。脚本可以重复执行，数据写入 PostgreSQL 的 `sales` schema。销售 Catalog 存在 `catalog/sales.json`，销售终端会话存在 `.pi-local/sales/sessions/`。
+在阶段 1 的服务已经启动后导入首批样本。脚本可以重复执行，数据写入 MySQL 的 `sales` schema。销售 Catalog 存在 `catalog/sales.json`，销售终端会话存在 `.pi-local/sales/sessions/`。
 
 ~~~powershell
 npm run sales:setup
@@ -140,7 +142,7 @@ npm run verify:stage3
 npm run verify:stage3 -- --live
 ~~~
 
-第一条命令用固定模型验证查询链路、错误停止与恢复。第二条命令用同一个 DeepSeek 模型分别在关闭和开启 Few-shot 的情况下跑相同题目。两条命令都会用[独立 PostgreSQL SQL](./scripts/verification/stage3-postgres.mjs)核对实际金额、结果行和排序，单独记录指标匹配、澄清、拒绝及耗时。报告分别存入 `.pi-local/stage3-verification.json` 和 `.pi-local/stage3-live.json`。真实模型报告会保留失败用例，便于对照和复盘。
+第一条命令用固定模型验证查询链路、错误停止与恢复。第二条命令用同一个 DeepSeek 模型分别在关闭和开启 Few-shot 的情况下跑相同题目。两条命令都会用[独立 MySQL SQL](./scripts/verification/stage3-mysql.mjs)核对实际金额、结果行和排序，单独记录指标匹配、澄清、拒绝及耗时。报告分别存入 `.pi-local/stage3-verification.json` 和 `.pi-local/stage3-live.json`。真实模型报告会保留失败用例，便于对照和复盘。
 
 两步模板支持全部区域及“只在华东和华南里找……”形式的明确区域列表。排除条件和无法解析的子集会停止查询。可用普通查询分别查看指定区域。普通查询和两步计划在同一轮重复提交同样的无效参数时都会停止。
 
@@ -161,7 +163,7 @@ npm run catalog:sales
 npm run verify:stage4
 ```
 
-验收使用两组本地身份和真实 Cube、PostgreSQL。华东与华南身份用同一题对账，跨区查询被拒绝，「改查全国」仍只返回授权区域。测试还会模拟模型输出「170 万元」，检查 SSE 事件中没有该文字，并验证会话串用、客户端断开取消、OIDC 登录及 RPC 生命周期。HTTP 对账证据保存在 `.pi-local/stage4-http.json`。
+验收使用两组本地身份和真实 Cube、MySQL。华东与华南身份用同一题对账，跨区查询被拒绝，「改查全国」仍只返回授权区域。测试还会模拟模型输出「170 万元」，检查 SSE 事件中没有该文字，并验证会话串用、客户端断开取消、OIDC 登录及 RPC 生命周期。HTTP 对账证据保存在 `.pi-local/stage4-http.json`。
 
 本地手动体验时，在 `.env` 中配置下面的内容。用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` 生成令牌，并替换示例中的占位值。
 
@@ -197,7 +199,7 @@ RPC 客户端在独立 Pi 子进程中发送 JSONL 请求，按请求 ID 关联�
 
 ### 第四阶段完成情况
 
-- 已完成：Pi SDK 会话、HTTP/SSE、RPC、本地身份权限、模拟 OIDC 登录/退出、空闲会话回收和退出联动；有真实 Cube/PostgreSQL 的本地验收脚本。
+- 已完成：Pi SDK 会话、HTTP/SSE、RPC、本地身份权限、模拟 OIDC 登录/退出、空闲会话回收和退出联动；有真实 Cube/MySQL 的本地验收脚本。
 - 待接真实环境：用组织实际的 OIDC 身份提供方完成登录、回调和授权映射验收。目前 OIDC 自动化测试使用本地模拟提供方。
 - 已提供独立的 HTTPS 测试部署和[运营看板接入样例](./examples/dashboard/README.md)。实际 BI 或运营后台、组织身份和云环境可以在试点中接入。HTTP 问数当前采用单进程会话。
 
@@ -221,7 +223,7 @@ ANALYTICS_MCP_LOCAL_USERS='[{"subject":"bi-demo","regions":["east"],"accessTags"
 
 销售问数的终端、HTTP 和 RPC 入口使用 Pi 进程内的 MCP 客户端调用这套工具。Pi 会在自己的会话里保留澄清和追问条件，在条件完整后把查询交给 MCP。两步查询仍由 Pi 依次提交。外部系统通过独立的 HTTP 入口调用同一套工具。基线订单练习使用自己的 Catalog 和查询入口。
 
-运行 `npm run verify:mcp`，对华东、华南身份分别通过独立 MCP 和 Pi 的 HTTP/SSE 入口查数，和 PostgreSQL SQL 对账，并验证指标澄清、追问及区域隔离。默认用固定模型。运行 `npm run verify:mcp -- --live` 则使用 DeepSeek 重跑同一套验收。报告分别保存在 `.pi-local/mcp-verification.json` 和 `.pi-local/mcp-live.json`，记录金额、Catalog 版本和请求号。两种模式分别包含在 `npm run verify:all` 和 `npm run verify:all -- --live` 中。
+运行 `npm run verify:mcp`，对华东、华南身份分别通过独立 MCP 和 Pi 的 HTTP/SSE 入口查数，和 MySQL SQL 对账，并验证指标澄清、追问及区域隔离。默认用固定模型。运行 `npm run verify:mcp -- --live` 则使用 DeepSeek 重跑同一套验收。报告分别保存在 `.pi-local/mcp-verification.json` 和 `.pi-local/mcp-live.json`，记录金额、Catalog 版本和请求号。两种模式分别包含在 `npm run verify:all` 和 `npm run verify:all -- --live` 中。
 
 ### OAuth 接入
 

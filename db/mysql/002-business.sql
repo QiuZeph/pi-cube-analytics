@@ -1,0 +1,15 @@
+CREATE DATABASE IF NOT EXISTS sales CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE DATABASE IF NOT EXISTS `public` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE DATABASE IF NOT EXISTS catalog CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE TABLE sales.regions(region_id VARCHAR(191) PRIMARY KEY, region_name TEXT NOT NULL);
+CREATE TABLE sales.products(product_id VARCHAR(191) PRIMARY KEY, product_name TEXT NOT NULL);
+CREATE TABLE sales.orders(order_id VARCHAR(191) PRIMARY KEY, region_id VARCHAR(191) NOT NULL, order_date DATETIME(6) NOT NULL, FOREIGN KEY(region_id) REFERENCES sales.regions(region_id), INDEX(region_id,order_date));
+CREATE TABLE sales.order_items(item_id VARCHAR(191) PRIMARY KEY, order_id VARCHAR(191) NOT NULL, product_id VARCHAR(191) NOT NULL, quantity INT NOT NULL CHECK(quantity>0), unit_price DECIMAL(12,2) NOT NULL CHECK(unit_price>=0), discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK(discount_amount>=0), FOREIGN KEY(order_id) REFERENCES sales.orders(order_id), FOREIGN KEY(product_id) REFERENCES sales.products(product_id));
+CREATE TABLE `public`.customers(customer_id INT PRIMARY KEY, customer_name TEXT NOT NULL);
+CREATE TABLE `public`.orders(order_id INT PRIMARY KEY, customer_id INT NOT NULL, order_date DATETIME(6) NOT NULL, quantity INT NOT NULL CHECK(quantity>0), unit_price DECIMAL(12,2) NOT NULL CHECK(unit_price>=0), discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK(discount_amount>=0), FOREIGN KEY(customer_id) REFERENCES `public`.customers(customer_id));
+REVOKE ALL PRIVILEGES ON sales.* FROM 'analytics_reader'@'%';
+GRANT SELECT ON sales.regions TO 'analytics_reader'@'%';
+GRANT SELECT ON sales.products TO 'analytics_reader'@'%';
+GRANT SELECT ON sales.orders TO 'analytics_reader'@'%';
+GRANT SELECT ON sales.order_items TO 'analytics_reader'@'%';
+GRANT SELECT ON `public`.* TO 'analytics_reader'@'%';

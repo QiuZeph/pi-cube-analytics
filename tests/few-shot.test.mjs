@@ -41,7 +41,7 @@ test("sales examples cover four patterns with fixture results and a minimal foll
 });
 
 test("Few-shot evidence validation fails when independent SQL no longer matches the saved rows", async () => {
-  const { checkExampleEvidence } = await import("../scripts/verification/stage3-postgres.mjs");
+  const { checkExampleEvidence } = await import("../scripts/verification/stage3-mysql.mjs");
   const examples = [{ id: "january", turns: [{
     evidence: { columns: ["gross_revenue"], rows: [["12.35"]] },
   }] }];

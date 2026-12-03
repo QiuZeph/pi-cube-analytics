@@ -9,7 +9,7 @@ import { createAnalyticsServer } from "../src/adapters/http/server.ts";
 import { createLocalMcpServer } from "../src/adapters/mcp/local-server.ts";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
 import stage4HttpModel from "../tests/fixtures/stage4-http-model.ts";
-import { exactAmount, postgresAnswers, postgresEastNetTotals, postgresGrossByRegion } from "./verification/stage3-postgres.mjs";
+import { exactAmount, mysqlAnswers, mysqlEastNetTotals, mysqlGrossByRegion } from "./verification/stage3-mysql.mjs";
 
 const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && args[0] === "--live", "用法：npm run verify:mcp [-- --live]");
@@ -24,9 +24,9 @@ const batch = randomBytes(8).toString("hex");
 const users = ["east", "south"].map((region) => ({
   subject: "mcp-check-" + region + "-" + batch, regions: [region], accessTags: ["sales"], token: randomBytes(32).toString("base64url"),
 }));
-const expected = postgresAnswers();
-const expectedRegions = postgresGrossByRegion();
-const eastNet = postgresEastNetTotals();
+const expected = await mysqlAnswers();
+const expectedRegions = await mysqlGrossByRegion();
+const eastNet = await mysqlEastNetTotals();
 const normalize = (rows) => rows.map((row) => ({ ...row, gross_revenue: exactAmount(row.gross_revenue) }));
 const credentials = JSON.stringify(users);
 const mcp = (await createLocalMcpServer(credentials)).listen(0, "127.0.0.1");
@@ -71,7 +71,7 @@ try {
       assert.deepEqual(normalize(result.rows), normalize(expected[region].rows));
       const denied = await call("cube_query", { ...input, region: region === "east" ? "south" : "east" });
       assert.equal(denied.code, "FORBIDDEN");
-      console.log("MCP", region, "查数与独立 PostgreSQL 一致，越区查询被拒绝。");
+      console.log("MCP", region, "查数与独立 MySQL 一致，越区查询被拒绝。");
 
       const grouped = await call("cube_query", { metric: input.metric, time: input.time, groupBy: ["region"] });
       assert.equal(grouped.kind, "result", JSON.stringify(grouped));
@@ -165,16 +165,16 @@ try {
           assert.equal(pi.scope.region, "east");
           assert.equal(exactAmount(expectedNet.rows[0].net_revenue), pinned);
           assert.equal(exactAmount(mcpResult.rows[0].net_revenue), pinned);
-          productChecks.push({ productId, rows: mcpResult.rows, postgres: expectedNet, mcpRequestId: mcpResult.requestId, piRequestId: pi.requestId });
+          productChecks.push({ productId, rows: mcpResult.rows, mysql: expectedNet, mcpRequestId: mcpResult.requestId, piRequestId: pi.requestId });
         }
       } else {
         assert.equal(mcpKeyboard.code, "FORBIDDEN");
         assert.equal(piKeyboardEvents.find(({ type }) => type === "error")?.code, "FORBIDDEN", JSON.stringify(piKeyboardEvents));
       }
-      report.push({ region, rows: grouped.rows, postgres: expectedRows, catalogVersion: grouped.catalogVersion,
+      report.push({ region, rows: grouped.rows, mysql: expectedRows, catalogVersion: grouped.catalogVersion,
         mcpRequestId: grouped.requestId, piRequests, clarification: clarification.field, deniedCode: "FORBIDDEN", productChecks,
         ranking: { rows: result.rows, piRequestId: ranking.requestId, mcpRequestId: result.requestId } });
-      console.log("HTTP/SSE", region, "澄清、查数、追问与 MCP/PostgreSQL 对账通过，越区请求被拒绝。");
+      console.log("HTTP/SSE", region, "澄清、查数、追问与 MCP/MySQL 对账通过，越区请求被拒绝。");
     } finally {
       await client.close();
     }

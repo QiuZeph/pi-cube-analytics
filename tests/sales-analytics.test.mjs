@@ -314,10 +314,10 @@ test("第二步失败仍记录已经执行的两步和第一步的行数及各�
   assert.equal(app.getState().last, undefined);
 });
 
-test("限定区域的最低地区及其商品排名与 PostgreSQL 对账", {skip: process.env.VERIFY_SCOPED_PLAN !== "1"}, async () => {
+test("限定区域的最低地区及其商品排名与 MySQL 对账", {skip: process.env.VERIFY_SCOPED_PLAN !== "1"}, async () => {
   const { createLocalCubeClient } = await import("../src/infrastructure/cube/client.ts");
   const { referenceSql } = await import("../scripts/evaluation/sales.mjs");
-  const { runPostgres } = await import("../scripts/verification/postgres.ts");
+  const { businessReader } = await import("../scripts/verification/mysql.ts");
   const identity = {subject: "scope-test", regions: ["east", "south", "north"], accessTags: ["sales"]};
   const cube = createLocalCubeClient(identity);
   const data = createCubeAnalytics(buildCatalog(salesConfig, await cube.meta()), cube.load);
@@ -328,7 +328,8 @@ test("限定区域的最低地区及其商品排名与 PostgreSQL 对账", {skip
   assert.equal(result.steps[0].rows[0]["region.id"], "south");
   const sql = referenceSql({regions: ["east", "south"]}, {type: "result", lowestRegion: true, metric: "gross_revenue",
     start:"2026-10-01", endExclusive:"2026-11-01", group:"product", limit:3});
-  const expected = JSON.parse(runPostgres("select json_agg(r) from (" + sql + ") r", true));
+  const db = businessReader();
+  const [expected] = await db.query(sql).finally(() => db.end());
   assert.deepEqual(result.rows, expected);
 });
 

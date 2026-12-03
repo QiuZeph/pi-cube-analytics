@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { runPostgres } from "./postgres.ts";
+import { businessReader } from "./mysql.ts";
 
 const amount = "sum(i.quantity * i.unit_price)";
 const net = "sum(i.quantity * i.unit_price - i.discount_amount)";
 const sales = `FROM sales.order_items i
 JOIN sales.orders o USING (order_id)`;
-const october = `o.order_date >= TIMESTAMP '2026-10-01' AT TIME ZONE 'Asia/Shanghai'
-AND o.order_date < TIMESTAMP '2026-11-01' AT TIME ZONE 'Asia/Shanghai'`;
-const month = "date_trunc('month', o.order_date AT TIME ZONE 'Asia/Shanghai')";
+const october = `o.order_date >= CONVERT_TZ('2026-10-01', '+08:00', '+00:00')
+AND o.order_date < CONVERT_TZ('2026-11-01', '+08:00', '+00:00')`;
+const month = "DATE_FORMAT(CONVERT_TZ(o.order_date, '+00:00', '+08:00'), '%Y-%m-01T00:00:00.000')";
 
 function topProducts(regionSql, limit = 5) {
-  return `SELECT p.product_id AS "product.id", p.product_name AS "product.name",
-  ${amount}::numeric(38,2)::text AS gross_revenue
+  return `SELECT p.product_id AS \`product.id\`, p.product_name AS \`product.name\`,
+  ${amount} AS gross_revenue
 ${sales}
 JOIN sales.products p USING (product_id)
 WHERE ${october} AND o.region_id = ${regionSql}
@@ -20,8 +20,8 @@ ORDER BY ${amount} DESC, p.product_id ASC
 LIMIT ${limit}`;
 }
 
-const lowestRegion = `SELECT r.region_id AS "region.id", r.region_name AS "region.name",
-  ${amount}::numeric(38,2)::text AS gross_revenue
+const lowestRegion = `SELECT r.region_id AS \`region.id\`, r.region_name AS \`region.name\`,
+  ${amount} AS gross_revenue
 ${sales}
 JOIN sales.regions r USING (region_id)
 WHERE ${october}
@@ -29,68 +29,80 @@ GROUP BY r.region_id, r.region_name
 ORDER BY ${amount} ASC, r.region_id ASC
 LIMIT 1`;
 
-const trend = `SELECT to_char(${month}, 'YYYY-MM-DD"T"HH24:MI:SS.MS') AS order_date,
-  ${net}::numeric(38,2)::text AS net_revenue
+const trend = `SELECT ${month} AS order_date,
+  ${net} AS net_revenue
 ${sales}
-WHERE o.order_date >= TIMESTAMP '2026-10-01' AT TIME ZONE 'Asia/Shanghai'
-  AND o.order_date < TIMESTAMP '2026-12-01' AT TIME ZONE 'Asia/Shanghai'
+WHERE o.order_date >= CONVERT_TZ('2026-10-01', '+08:00', '+00:00')
+  AND o.order_date < CONVERT_TZ('2026-12-01', '+08:00', '+00:00')
   AND o.region_id = 'east'
 GROUP BY ${month}
 ORDER BY ${month} ASC`;
 
-const netByRegion = `SELECT r.region_id AS "region.id", r.region_name AS "region.name",
-  ${net}::numeric(38,2)::text AS net_revenue
+const netByRegion = `SELECT r.region_id AS \`region.id\`, r.region_name AS \`region.name\`,
+  ${net} AS net_revenue
 ${sales}
 JOIN sales.regions r USING (region_id)
 WHERE ${october}
 GROUP BY r.region_id, r.region_name
 ORDER BY r.region_id ASC`;
 
-function readAnswers(statements) {
-  const names = Object.keys(statements);
-  const sql = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT json_build_object(\n" +
-    names.map((name) => "  '" + name + "', (SELECT coalesce(json_agg(result_row), '[]'::json) FROM (\n"
-      + statements[name] + "\n  ) result_row)").join(",\n") + "\n);\nCOMMIT;";
-  const rows = JSON.parse(runPostgres(sql, true));
-  return Object.fromEntries(names.map((name) => [name, { sql: statements[name], rows: rows[name] }]));
+async function readAnswers(statements) {
+  const db = businessReader();
+  try {
+    const connection = await db.getConnection();
+    try {
+      await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+      const answers = {};
+      for (const [name, sql] of Object.entries(statements)) {
+        const [rows] = await connection.query(sql);
+        answers[name] = { sql, rows };
+      }
+      return answers;
+    } finally {
+      await connection.rollback().finally(() => connection.release());
+    }
+  } finally {
+    await db.end();
+  }
 }
 
-export function postgresAnswers() {
-  const lowestRegionProducts = topProducts('(SELECT "region.id" FROM (' + lowestRegion + ') lowest)');
+export function mysqlAnswers() {
+  const lowestRegionProducts = topProducts('(SELECT `region.id` FROM (' + lowestRegion + ') lowest)');
   return readAnswers({
     east: topProducts("'east'"), south: topProducts("'south'"), lowestRegion,
     lowestRegionProducts, trend, netByRegion,
   });
 }
 
-export function postgresGrossByRegion() {
-  return readAnswers({ grossByRegion: `SELECT r.region_id AS "region.id", r.region_name AS "region.name",
-  ${amount}::numeric(38,2)::text AS gross_revenue
+export async function mysqlGrossByRegion() {
+  return (await readAnswers({ grossByRegion: `SELECT r.region_id AS \`region.id\`, r.region_name AS \`region.name\`,
+  ${amount} AS gross_revenue
 ${sales}
 JOIN sales.regions r USING (region_id)
 WHERE ${october}
 GROUP BY r.region_id, r.region_name
-ORDER BY r.region_id ASC` }).grossByRegion.rows;
+ORDER BY r.region_id ASC` })).grossByRegion.rows;
 }
 
-export function postgresEastNetTotals() {
-  const total = `SELECT ${net}::numeric(38,2)::text AS net_revenue
+export function mysqlEastNetTotals() {
+  const total = `SELECT ${net} AS net_revenue
 ${sales}
 WHERE ${october} AND o.region_id = 'east'`;
   return readAnswers({ all: total, keyboard: total + " AND i.product_id = 'p01'" });
 }
 
 function grossTotal(region) {
-  return `SELECT ${amount}::numeric(38,2)::text AS gross_revenue
+  return `SELECT ${amount} AS gross_revenue
 ${sales}
 WHERE ${october} AND o.region_id = '${region}'`;
 }
 
-export function postgresExampleAnswers() {
+export function mysqlExampleAnswers() {
   return readAnswers({
     "north-october-gross-total:1": grossTotal("north"),
-    "north-october-net-month:1": `SELECT to_char(${month}, 'YYYY-MM-DD"T"HH24:MI:SS.MS') AS order_date,
-  ${net}::numeric(38,2)::text AS net_revenue
+    "north-october-net-month:1": `SELECT ${month} AS order_date,
+  ${net} AS net_revenue
 ${sales}
 WHERE ${october} AND o.region_id = 'north'
 GROUP BY ${month}

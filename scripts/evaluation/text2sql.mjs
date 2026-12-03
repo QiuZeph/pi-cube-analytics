@@ -1,30 +1,35 @@
-import { parse } from "pgsql-ast-parser";
-
-const functions = new Set(["sum", "count", "avg", "min", "max", "round", "coalesce", "date_trunc", "to_char", "extract"]);
-const casts = new Set(["text", "numeric", "decimal", "date", "timestamp", "integer", "int", "int4", "bigint", "int8"]);
-const operators = new Set(["+", "-", "*", "/", "=", "!=", "<>", "<", ">", "<=", ">=", "AND", "OR", "IN", "NOT IN", "BETWEEN", "NOT BETWEEN", "IS NULL", "IS NOT NULL", "NOT"]);
+const functions = new Set(["SUM", "COUNT", "AVG", "MIN", "MAX", "ROUND", "COALESCE", "DATE_FORMAT",
+  "YEAR", "MONTH", "DATE", "CAST", "DECIMAL", "IN", "NOT", "AND", "OR"]);
+const forbidden = new Set(["SELECT", "FROM", "UNION", "INTERSECT", "EXCEPT", "INTO", "PROCEDURE",
+  "JOIN", "FOR", "LOCK", "WITH", "TABLE", "VALUES"]);
+const trailingClauses = new Set(["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT"]);
+const token = /\s+|'(?:[^'\r\n]|'')*'|`[A-Za-z_][A-Za-z0-9_.]*`|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|[(),.*+\-\/<>=!%]/gyu;
 
 export function validateSql(sql) {
   if (typeof sql !== "string" || sql.length > 4000) throw new Error("SQL length or type is invalid");
-  const prefix = sql.trim().replace(/;$/u, "");
-  if (/[;\\]/u.test(prefix) || /--|\/\*/u.test(prefix)) throw new Error("Only one SQL statement without comments is allowed");
-  const statements = parse(prefix);
-  if (statements.length !== 1 || statements[0].type !== "select") throw new Error("Only a single SELECT is allowed");
-  function check(node) {
-    if (!node || typeof node !== "object") return;
-    if (node.type === "table" && (node.name?.schema || node.name?.name !== "sales_data")) throw new Error("Only sales_data is available");
-    if (node.type === "call" && (node.function.schema || !functions.has(node.function.name))) throw new Error("Unsupported function");
-    if (node.type === "cast" && (node.to.schema || !casts.has(node.to.name))) throw new Error("Unsupported cast");
-    if (node.type === "select" && (!node.from?.length || node.from.some(item => item.type !== "table" || item.join))) {
-      throw new Error("SELECT must read the scoped sales_data relation");
-    }
-    if (node.type === "binary" || node.type === "unary" || node.type === "ternary") {
-      if (!operators.has(node.op) || node.opSchema) throw new Error("Unsupported operator");
-    }
-    Object.values(node).forEach(check);
+  const statement = sql.trim().replace(/;$/u, "");
+  if (/[;\\#]|--|\/\*/u.test(statement)) throw new Error("Only one SQL statement without comments is allowed");
+
+  const words = [];
+  token.lastIndex = 0;
+  while (token.lastIndex < statement.length) {
+    const match = token.exec(statement);
+    if (!match) throw new Error("Unsupported SQL token");
+    if (!/^\s/u.test(match[0])) words.push(match[0].toUpperCase());
   }
-  check(statements[0]);
-  return prefix;
+  const from = words.indexOf("FROM");
+  if (words[0] !== "SELECT" || from < 2 || !["SALES_DATA", "`SALES_DATA`"].includes(words[from + 1])
+    || words[from + 2] && !trailingClauses.has(words[from + 2])) {
+    throw new Error("SELECT must read only the scoped sales_data relation");
+  }
+  for (const [index, word] of words.entries()) {
+    if (index !== 0 && index !== from && forbidden.has(word)) throw new Error("Unsupported SQL clause");
+    if (/^[A-Z_`]/u.test(word) && words[index + 1] === "("
+      && !functions.has(word) && word !== "WHERE" && word !== "HAVING" && word !== "BY" && word !== "SELECT") {
+      throw new Error("Unsupported function");
+    }
+  }
+  return statement;
 }
 
 function cell(value) {

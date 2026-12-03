@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createDashboard, dashboardAccounts, queryThroughMcp } from "../examples/dashboard/server.mjs";
-import { exactAmount, postgresGrossByRegion } from "./verification/stage3-postgres.mjs";
+import { exactAmount, mysqlGrossByRegion } from "./verification/stage3-mysql.mjs";
 
 const origin = "https://" + (process.env.PILOT_DOMAIN || "localhost") + ":" + (process.env.PILOT_PORT || "8443");
 const config = process.env.ANALYTICS_HTTP_LOCAL_USERS;
 const users = JSON.parse(config);
-const postgres = postgresGrossByRegion();
+const mysql = await mysqlGrossByRegion();
 const dashboard = createDashboard({
   authenticate: dashboardAccounts(config, process.env.ANALYTICS_MCP_LOCAL_USERS),
   query: queryThroughMcp(origin + "/mcp"),
@@ -19,7 +19,7 @@ try {
   assert.equal((await fetch(url)).status, 401);
   for (const region of ["east", "south"]) {
     const user = users.find(({ regions }) => regions.length === 1 && regions[0] === region);
-    const expected = postgres.find((row) => row["region.id"] === region);
+    const expected = mysql.find((row) => row["region.id"] === region);
     assert.ok(expected && user);
     const basic = "Basic " + Buffer.from(user.subject + ":" + user.token).toString("base64");
     const view = (filter) => fetch(url + "/?" + filter, { headers: { Authorization: basic }, signal: AbortSignal.timeout(15000) });
@@ -48,7 +48,7 @@ try {
       assert.equal(result?.rows?.length, 1);
       assert.equal(result.rows[0]["region.id"], region);
       assert.equal(exactAmount(result.rows[0].gross_revenue), exactAmount(expected.gross_revenue));
-      console.log(region, "看板、Pi 和 PostgreSQL 一致，空结果和跨区拒绝通过。");
+      console.log(region, "看板、Pi 和 MySQL 一致，空结果和跨区拒绝通过。");
     } finally {
       await fetch(sessionUrl, { method: "DELETE", headers, signal: AbortSignal.timeout(10000) });
     }

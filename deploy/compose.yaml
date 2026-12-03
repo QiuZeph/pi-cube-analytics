@@ -1,34 +1,38 @@
 name: pi-cube-analytics
 
 services:
-  postgres:
-    image: postgres:17.7-alpine
+  mysql:
+    image: mysql:8.4
+    command: ["--lock-wait-timeout=10", "--max-execution-time=10000"]
     environment:
-      POSTGRES_DB: analytics
-      POSTGRES_USER: analytics_admin
-      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?Set PG_ADMIN_PASSWORD in .env}
-      PG_READER_PASSWORD: ${PG_READER_PASSWORD:?Set PG_READER_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ADMIN_PASSWORD:?Set MYSQL_ADMIN_PASSWORD}
+      MYSQL_DATABASE: sales
+      MYSQL_USER: analytics_reader
+      MYSQL_PASSWORD: ${MYSQL_READER_PASSWORD:?Set MYSQL_READER_PASSWORD}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-33317}:3306"
     volumes:
-      - pg-data:/var/lib/postgresql/data
-      - ../db/init:/docker-entrypoint-initdb.d:ro
+      - mysql-data:/var/lib/mysql
+      - ../db/mysql/002-business.sql:/docker-entrypoint-initdb.d/002-business.sql:ro
+      - ../db/mysql/004-sales-release.sql:/docker-entrypoint-initdb.d/004-sales-release.sql:ro
+      - ../db/mysql/003-demo.sql:/docker-entrypoint-initdb.d/003-demo.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "analytics_admin", "-d", "analytics"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 3s
-      timeout: 3s
-      retries: 20
-
+      timeout: 4s
+      retries: 60
   cube:
     image: cubejs/cube:v1.8.35
     environment:
       CUBEJS_DEV_MODE: "false"
       CUBEJS_TELEMETRY: "false"
       CUBEJS_CACHE_AND_QUEUE_DRIVER: memory
-      CUBEJS_DB_TYPE: postgres
-      CUBEJS_DB_HOST: postgres
-      CUBEJS_DB_PORT: "5432"
-      CUBEJS_DB_NAME: analytics
+      CUBEJS_DB_TYPE: mysql
+      CUBEJS_DB_HOST: mysql
+      CUBEJS_DB_PORT: "3306"
+      CUBEJS_DB_NAME: sales
       CUBEJS_DB_USER: analytics_reader
-      CUBEJS_DB_PASS: ${PG_READER_PASSWORD:?Set PG_READER_PASSWORD in .env}
+      CUBEJS_DB_PASS: ${MYSQL_READER_PASSWORD:?Set MYSQL_READER_PASSWORD in .env}
       CUBEJS_DB_QUERY_TIMEOUT: "10"
       CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET in .env}
     ports:
@@ -38,7 +42,7 @@ services:
       - ../cube/cube.js:/cube/conf/cube.js:ro
       - ../config/catalog.sales.zh-CN.json:/cube/conf/catalog.sales.zh-CN.json:ro
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -47,4 +51,4 @@ services:
       retries: 20
 
 volumes:
-  pg-data:
+  mysql-data:

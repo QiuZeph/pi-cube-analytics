@@ -1,6 +1,6 @@
 import { createLocalCubeClient } from "../src/infrastructure/cube/client.ts";
 import { referenceSql } from "../scripts/evaluation/sales.mjs";
-import { runPostgres } from "../scripts/verification/postgres.ts";
+import { businessReader } from "../scripts/verification/mysql.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
@@ -162,7 +162,9 @@ test("OIDC verifies PKCE, state and nonce and derives regional access from a ser
       const sql = referenceSql({ regions: [index ? "south" : "east"] }, {
         type: "result", metric: "gross_revenue", group: "total", start: "2026-10-01", endExclusive: "2026-11-01",
       });
-      assert.equal(Number(JSON.parse(event.slice(6)).rows[0]["sales_gross.gross_revenue"]), Number(runPostgres(sql, true)));
+      const db = businessReader();
+      const [[row]] = await db.query(sql).finally(() => db.end());
+      assert.equal(JSON.parse(event.slice(6)).rows[0]["sales_gross.gross_revenue"], row.gross_revenue);
     }
   }
   assert.deepEqual(seen.map(({ regions }) => regions), [["east"], ["south"]]);

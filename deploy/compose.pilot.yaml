@@ -12,13 +12,9 @@ x-cube-connection: &cube-connection
   CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET in the pilot environment}
 
 services:
-  postgres:
+  mysql:
     networks: [database]
-    volumes: !override
-      - pg-data:/var/lib/postgresql/data
-      - ../db/init/001-schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
-      - ../db/init/002-seed.sql:/docker-entrypoint-initdb.d/002-seed.sql:ro
-      - ../db/fixtures/003-sales.sql:/docker-entrypoint-initdb.d/003-sales.sql:ro
+    ports: !reset []
 
   cube:
     networks: [database, cube-api]
