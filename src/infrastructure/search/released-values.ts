@@ -30,6 +30,7 @@ export async function loadReleasedSearch(readMetadata: () => Promise<unknown>, o
     } catch {
       signal.throwIfAborted();
       onRuntimeEvent?.({ kind: "value_search_fallback" });
+      onRuntimeEvent?.({ kind: "degraded", stage: "retrieve", cause: "es_snapshot_fallback" });
       const text = normalize(term);
       if (!text) return [];
       return release.snapshot.values.filter(value => value.dimensionId === kind

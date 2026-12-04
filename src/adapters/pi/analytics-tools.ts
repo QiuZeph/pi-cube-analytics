@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { Analytics, AnalyticsState } from "../../application/analytics.ts";
+import { turnLimit, type Analytics, type AnalyticsState } from "../../application/analytics.ts";
 import { maxRows, salesTurnTimeoutMs } from "../../domain/query-state.ts";
 import type { QueryState } from "../../domain/query-state.ts";
 
@@ -42,7 +42,7 @@ const salesPlan = Type.Object({
     limit: Type.Integer({ minimum: 1, maximum: maxRows }),
   }, { additionalProperties: false }),
 }, { additionalProperties: false });
-const terminalErrors = new Set(["FORBIDDEN", "TURN_LIMIT", "TIME_LIMIT", "CLARIFICATION_REQUIRED", "NO_REGION_RESULT", "PLAN_SCOPE_UNSUPPORTED"]);
+const terminalErrors = new Set(["FORBIDDEN", "TURN_LIMIT", "TIME_LIMIT", "QUERY_TIMEOUT", "CLARIFICATION_REQUIRED", "NO_REGION_RESULT", "PLAN_SCOPE_UNSUPPORTED"]);
 
 type QueryOutcome = Awaited<ReturnType<Analytics["query"]>>;
 
@@ -86,7 +86,10 @@ function renderOutcome(result: QueryOutcome) {
 
 export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, sales = false,
   onValidated?: (state: QueryState, question: string) => Promise<boolean>,
-  tokenBudget = Number(process.env.ANALYTICS_TURN_TOKEN_BUDGET ?? 64000)) {
+  tokenBudget = Number(process.env.ANALYTICS_TURN_TOKEN_BUDGET ?? 64000),
+  onLimit?: (outcome: ReturnType<typeof turnLimit>) => void,
+  onDeadline?: () => void,
+) {
   let saved = "";
   let toolCalls = 0;
   let reminded = false;
@@ -101,7 +104,10 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     pi.on("agent_start", (_event, ctx) => {
-      timer ??= setTimeout(() => ctx.abort(), salesTurnTimeoutMs).unref();
+      timer ??= setTimeout(() => {
+        onDeadline?.();
+        ctx.abort();
+      }, salesTurnTimeoutMs).unref();
     });
     pi.on("agent_settled", () => {
       clearTimeout(timer);
@@ -114,6 +120,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
       usedTokens += count;
       if (usedTokens >= tokenBudget) {
         budgetReached = true;
+        onLimit?.(turnLimit("token_budget", "plan", "本轮已达到 Token 预算，请重新提问。"));
         ctx.abort();
       }
     });
@@ -202,12 +209,16 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
       return { block: true, reason: "此入口仅开放三个问数工具。", terminate: true };
     }
     if (++toolCalls > 8) {
+      onLimit?.(turnLimit("tool_calls", "session", "本轮工具调用已达到上限，请重新提问。"));
       return { block: true, reason: "本轮工具调用已达到上限，请重新提问。", terminate: true };
     }
     if (sales && event.toolName === "cube_search" && event.input) {
       const { term, metric, kind } = event.input;
       const key = JSON.stringify([kind ?? "metric", metric, typeof term === "string" ? term.normalize("NFKC").trim().toLowerCase() : term]);
-      if (key === lastSearch) return { block: true, reason: "相同检索条件已执行，本轮停止重复检索。", terminate: true };
+      if (key === lastSearch) {
+        onLimit?.(turnLimit("repeated_request", "retrieve", "相同检索条件已执行，本轮停止重复检索。"));
+        return { block: true, reason: "相同检索条件已执行，本轮停止重复检索。", terminate: true };
+      }
       lastSearch = key;
     } else {
       lastSearch = undefined;

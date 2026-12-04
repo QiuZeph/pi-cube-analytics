@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { retrieveExamples } from "../src/application/few-shot.ts";
 import { randomUUID } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -113,4 +114,14 @@ test("sales tracing links actual backend requests to one redacted, timed settled
   } finally {
     await unlink(file).catch((error) => { if (error.code !== "ENOENT") throw error; });
   }
+});
+
+test("Milvus failure reports a sanitized degradation while retaining keyword results", async () => {
+  const example = { id: "sample", pattern: "filter", keywords: ["sample"], turns: [] };
+  const events = [];
+  const result = await retrieveExamples("vector", "sample", [example], async () => {
+    throw new Error("sensitive");
+  }, event => events.push(event));
+  assert.deepEqual(result.chosen, [example]);
+  assert.deepEqual(events, [{ kind: "degraded", stage: "retrieve", cause: "milvus_keyword_fallback" }]);
 });

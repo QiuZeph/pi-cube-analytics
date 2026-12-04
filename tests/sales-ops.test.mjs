@@ -57,6 +57,7 @@ test("Pi trace writes custom clarification and runtime events under the same tra
   const tracing = installSalesTracing({ on: (event, callback) => hooks.set(event, callback) }, "release", path);
   hooks.get("before_agent_start")({ messageType: "user", prompt: "销售收入" });
   tracing.recordRuntimeEvent({ kind: "value_search_fallback" });
+  tracing.recordRuntimeEvent({ kind: "degraded", stage: "retrieve", cause: "es_snapshot_fallback" });
   hooks.get("message_end")({ message: { role: "custom", customType: "analytics-clarification" } });
   await hooks.get("agent_settled")({ aborted: false });
   const parsed = parseTraces(await readFile(path, "utf8"));
@@ -64,5 +65,8 @@ test("Pi trace writes custom clarification and runtime events under the same tra
   const [trace] = parsed.traces;
   assert.match(trace.traceId, /^[a-f0-9-]{36}$/u);
   assert.equal(trace.outcome, "clarification");
-  assert.deepEqual(trace.runtimeEvents, [{ kind: "value_search_fallback" }]);
+  assert.deepEqual(trace.runtimeEvents, [
+    { kind: "value_search_fallback" },
+    { kind: "degraded", stage: "retrieve", cause: "es_snapshot_fallback" },
+  ]);
 });

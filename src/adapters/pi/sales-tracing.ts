@@ -123,6 +123,8 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
       turnIndex: current.turnIndex, toolCallId, toolName, durationMs,
       status: typeof details.kind === "string" ? details.kind : isError ? "error" : "completed",
       errorCode: typeof details.code === "string" ? details.code : isError ? "TOOL_ERROR" : undefined,
+      ...selectFields(details, ["stage", "cause"]),
+      retryable: typeof details.retryable === "boolean" ? details.retryable : undefined,
       requestId: receipt?.requestId, step: receipt?.step,
       scope: scopeOf(details.state) ?? receipt?.scope ?? current.scopeByCallId.get(toolCallId),
       candidates: candidatesOf(details.options ?? details.candidates),

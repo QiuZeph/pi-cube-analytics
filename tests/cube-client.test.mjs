@@ -63,3 +63,17 @@ test("Cube client waits with the same request ID and stops retrying on cancellat
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("Cube reports a MySQL lock wait as a query timeout", async t => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: "Lock wait timeout exceeded; try restarting transaction" }, { status: 400 }));
+  const oldSecret = process.env.CUBEJS_API_SECRET;
+  process.env.CUBEJS_API_SECRET = "test-only";
+  t.after(() => {
+    if (oldSecret === undefined) delete process.env.CUBEJS_API_SECRET;
+    else process.env.CUBEJS_API_SECRET = oldSecret;
+  });
+  await assert.rejects(createLocalCubeClient().load({ measures: [], timezone: "UTC" }), {
+    code: "QUERY_TIMEOUT", timeoutCause: "lock_wait",
+  });
+});

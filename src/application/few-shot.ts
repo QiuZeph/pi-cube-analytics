@@ -1,3 +1,4 @@
+import type { RecordRuntimeEvent } from "./runtime-events.ts";
 import { normalize } from "../domain/query-state.ts";
 
 type ExampleQuery = {
@@ -57,6 +58,7 @@ export function fewShotMode(value: string | undefined): FewShotMode {
 
 export async function retrieveExamples(
   mode: FewShotMode, question: string, examples: readonly Example[], vectorLookup?: VectorExampleLookup,
+  onRuntimeEvent?: RecordRuntimeEvent,
 ) {
   if (mode === "off" || !examples.length) return { chosen: [], recalled: [], source: mode };
   if (mode === "vector") {
@@ -75,6 +77,7 @@ export async function retrieveExamples(
       }
       return { chosen, recalled, source: mode };
     } catch {
+      onRuntimeEvent?.({ kind: "degraded", stage: "retrieve", cause: "milvus_keyword_fallback" });
       const chosen = chooseExamples(question, examples);
       return { chosen, recalled: chosen.map(({ id }) => id), source: "keyword_fallback" };
     }

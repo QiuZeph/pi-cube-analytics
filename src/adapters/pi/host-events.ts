@@ -1,3 +1,4 @@
+import type { Degradation, FailureDetails, FailureStage } from "../../application/runtime-events.ts";
 import type { Analytics } from "../../application/analytics.ts";
 import type { QueryState } from "../../domain/query-state.ts";
 
@@ -30,15 +31,32 @@ const errorMessages = new Map([
   ["NO_REGION_RESULT", "未查到可用于第二步计算的区域。"],
   ["NO_RESULT", "本轮未获得可验证的查询结果。"],
   ["PLAN_SCOPE_UNSUPPORTED", "当前两步模板无法在该范围内执行。"],
+  ["QUERY_TIMEOUT", "查询执行超时，请重试。"],
   ["TIME_LIMIT", "本轮问数已达到时间上限。"],
   ["TURN_LIMIT", "本轮已达到查询或纠错上限。"],
   ["UNKNOWN_METRIC", "目录中没有可查询的该指标。"],
 ]);
 
-export function hostError(code: string) {
+export function hostError(code: string, { stage, cause, retryable, degraded }: FailureDetails = {}) {
   const message = errorMessages.get(code);
-  return message ? { type: "error" as const, code, message }
-    : { type: "error" as const, code: "QUERY_FAILED", message: "问数未能完成，请重试。" };
+  return {
+    type: "error" as const, code: message ? code : "QUERY_FAILED", message: message ?? "问数未能完成，请重试。",
+    ...(stage !== undefined ? { stage } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(retryable !== undefined ? { retryable } : {}),
+    ...(degraded !== undefined ? { degraded } : {}),
+  };
+}
+
+const degradationMessages: Record<Degradation["cause"], string> = {
+  milvus_keyword_fallback: "向量示例检索暂不可用，已改用关键词检索。",
+  es_snapshot_fallback: "目录检索暂不可用，已改用发布快照。",
+  redis_origin_fallback: "结果缓存暂不可用，已从查询服务读取。",
+  redis_write_error: "结果缓存写入失败，本次查询继续返回。",
+};
+
+export function degradedProgress({ stage, cause }: Degradation): HostEvent {
+  return { type: "progress", stage, degraded: true, message: degradationMessages[cause] };
 }
 
 function scopeOf(state: QueryState) {
@@ -78,7 +96,7 @@ function resultSummary(result: Result, bufferedText: string) {
     ? fact : metric.title + "（" + metric.unit + "）查询返回 " + rows.length + " 行。" + suffix;
 }
 
-export function publishOutcome(outcome: Outcome, bufferedText = "") {
+export function publishOutcome(outcome: Outcome, bufferedText = "", degraded?: true) {
   switch (outcome.kind) {
     case "result": {
       const columns = outcome.columns.map(({ key, title }) => ({ key, title }));
@@ -107,12 +125,12 @@ export function publishOutcome(outcome: Outcome, bufferedText = "") {
     case "cancelled":
       return hostError("CANCELLED");
     case "error":
-      return hostError(outcome.code);
+      return hostError(outcome.code, { ...outcome, degraded });
   }
 }
 
 export type HostEvent = ReturnType<typeof publishOutcome>
-  | { type: "progress"; message: string }
+  | { type: "progress"; message: string; stage?: FailureStage; degraded?: true }
   | { type: "done" };
 
 export type { Outcome };

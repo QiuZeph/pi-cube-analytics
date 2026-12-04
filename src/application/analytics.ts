@@ -6,13 +6,14 @@ import {
   type YearCalendar,
 } from "../domain/query-state.ts";
 import type { AnalyticsData, AnalyticsTable, QueryReceipt, RequestOptions } from "./analytics-data.ts";
+import type { FailureDetails, FailureStage } from "./runtime-events.ts";
 import type { AnalyticsIdentity } from "./access-scope.ts";
 import { canAccess, findMetric, mentionedMetrics, metricCandidate, names, type Candidate } from "./catalog-search.ts";
 
 type Field = "metric" | "customer" | "region" | "product" | "time" | "granularity" | "query";
 type AskField = Exclude<Field, "query">;
 type Clarification = { kind: "clarification"; field: Field; message: string; options: Candidate[]; scope?: QueryState };
-type ErrorResult = { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
+export type ErrorResult = FailureDetails & { kind: "error"; code: string; message: string; requestId?: string; field?: RepairField };
 type Cancelled = { kind: "cancelled"; message: string; requestId?: string; serverCancellation?: ServerCancellation };
 export type CatalogLookup = (
   term: string, kind: "metric" | "dimension" | "region" | "product", metricId: string | undefined, signal: AbortSignal,
@@ -59,6 +60,7 @@ type Turn = {
   errors: number;
   startedAt: number;
   failedRequest?: string;
+  validated?: QueryState;
 };
 type Dependencies = {
   catalog: AnalyticsCatalog;
@@ -123,10 +125,15 @@ function requestKey(request: QueryPatch | SalesPlan | QueryState) {
   });
 }
 
+export function turnLimit(cause: "tool_calls" | "token_budget" | "repeated_request",
+  stage: FailureStage, message: string) {
+  return { kind: "error" as const, code: "TURN_LIMIT" as const, stage, cause, retryable: false, message };
+}
+
 function rejectRepeatedRequest(active: Turn, key: string | undefined): ErrorResult | undefined {
   if (!key || key !== active.failedRequest) return;
   active.errors = 2;
-  return { kind: "error", code: "TURN_LIMIT", message: "本轮重复提交了相同的无效查询条件。" };
+  return turnLimit("repeated_request", "compile", "本轮重复提交了相同的无效查询条件。");
 }
 
 function mentionsCustomer(text: string, customer: string) {
@@ -137,7 +144,12 @@ function mentionsCustomer(text: string, customer: string) {
 }
 
 function asError(error: unknown, requestId: string): ErrorResult {
-  if (error instanceof QueryError) return { kind: "error", code: error.code, message: error.message, requestId, field: error.field };
+  if (error instanceof QueryError) {
+    const base = { kind: "error" as const, code: error.code, message: error.message, requestId, field: error.field };
+    if (error.code === "TIME_LIMIT") return { ...base, stage: "session", cause: "turn_timeout", retryable: true };
+    if (error.code === "QUERY_TIMEOUT") return { ...base, stage: "execute", cause: error.timeoutCause ?? "cube_timeout", retryable: true };
+    return base;
+  }
   return { kind: "error", code: "CUBE_UNAVAILABLE", message: "Cube 查询失败，请重试。", requestId };
 }
 
@@ -270,7 +282,6 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
   async function observeQuery<T extends AnalyticsTable | { id: string; label: string }[]>(
     scope: QueryReceipt["scope"], options: RequestOptions, execute: () => Promise<T>, step?: QueryReceipt["step"],
   ): Promise<T> {
-    if (!onQuery) return execute();
     const started = performance.now();
     const receipt = () => ({ requestId: options.requestId, step, scope, durationMs: performance.now() - started });
     let result: T;
@@ -278,14 +289,17 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       result = await execute();
       options.signal.throwIfAborted();
     } catch (error) {
+      if (!options.signal.aborted && error instanceof Error && error.name === "TimeoutError") {
+        error = new QueryError("QUERY_TIMEOUT", "查询执行超时，请重试。");
+      }
       const cancelled = options.signal.aborted || error instanceof QueryAborted;
       const timedOut = hasTimedOut(options.signal);
       const status = cancelled && !timedOut ? "cancelled" : "error";
       const errorCode = timedOut ? "TIME_LIMIT" : cancelled ? "CANCELLED" : asError(error, options.requestId).code;
-      onQuery({ ...receipt(), status, errorCode });
+      onQuery?.({ ...receipt(), status, errorCode });
       throw error;
     }
-    onQuery({ ...receipt(), status: "result", rowCount: Array.isArray(result) ? result.length : result.rows.length });
+    onQuery?.({ ...receipt(), status: "result", rowCount: Array.isArray(result) ? result.length : result.rows.length });
     return result;
   }
 
@@ -486,6 +500,10 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       ...(productId ? { productId } : {}), time, granularity, sort, limit } };
   }
 
+  function retainValidated() {
+    if (turn.validated) state = { ...state, last: turn.validated, repair: undefined };
+  }
+
   async function run(
     patch: QueryPatch, signal = new AbortController().signal,
     { askField, requestId = randomUUID(), structured = false, onValidated }: {
@@ -515,7 +533,8 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       return state.pending.clarification;
     }
     if (executing || active.requests >= 1 || active.errors >= 2) {
-      return { kind: "error", code: "TURN_LIMIT", message: "本轮查询已执行或达到纠错上限，请开启下一轮。" };
+      if (!executing) retainValidated();
+      return turnLimit("tool_calls", "compile", "本轮查询已执行或达到纠错上限，请开启下一轮。");
     }
     const repairField = active.repairField;
     const correction = repairField && patch[repairField] !== undefined ? { [repairField]: patch[repairField] } : {};
@@ -524,7 +543,10 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       : { ...patch, ...(active.explicitNew ? { mode: "new" } : {}), ...(active.confirmedMetric ? { metric: active.confirmedMetric } : {}) };
     const draftKey = regions.length ? requestKey(draft) : undefined;
     const repeated = rejectRepeatedRequest(active, draftKey);
-    if (repeated) return repeated;
+    if (repeated) {
+      retainValidated();
+      return repeated;
+    }
     let querySignal: AbortSignal | undefined;
     executing = true;
     try {
@@ -581,6 +603,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       if (active.examplePreview && active.examplePreview !== requestKey(queryState)) {
         throw new QueryError("INVALID_INPUT", "请按已校验的查询范围执行。");
       }
+      active.validated = queryState;
       if (onValidated && !active.examplePreview && await onValidated(queryState, active.originalQuestion ?? active.text)) {
         querySignal.throwIfAborted();
         active.examplePreview = requestKey(queryState);
@@ -624,11 +647,15 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       return { kind: "error", code: "CLARIFICATION_REQUIRED", message: "请先处理上一题的待确认条件，或明确提出新问题。" };
     }
     if (executing || active.requests || active.errors >= 2) {
-      return { kind: "error", code: "TURN_LIMIT", message: "本轮已经执行查询，请开启下一轮。" };
+      if (!executing) retainValidated();
+      return turnLimit("tool_calls", "compile", "本轮已经执行查询，请开启下一轮。");
     }
     const planKey = requestKey(plan);
     const repeated = rejectRepeatedRequest(active, planKey);
-    if (repeated) return repeated;
+    if (repeated) {
+      retainValidated();
+      return repeated;
+    }
     let requestId = randomUUID();
     const steps: PlanStep[] = [];
     let deadline: AbortSignal | undefined;
@@ -671,6 +698,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
       }, requestOptions(requestId, deadline), true);
       if ("kind" in second) throw new QueryError("CLARIFICATION_REQUIRED", "商品排名仍缺少必填条件。");
       deadline.throwIfAborted();
+      active.validated = second.state;
       const secondOptions = requestOptions(requestId, deadline);
       const table = await observeQuery(second.state, secondOptions, () => data.execute(second.state, secondOptions), "product_ranking");
       deadline.throwIfAborted();
@@ -699,6 +727,7 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
 
   return {
     beginTurn,
+    retainValidated,
     needsMetricClarification,
     deferMetricClarification,
     getExampleContext() {

@@ -83,6 +83,9 @@ export function createPiMcpClient(createApp: () => Analytics) {
       return { columns, rows, truncated, query };
     }
     const error = failure.safeParse(response).data;
+    if (error?.code === "QUERY_TIMEOUT") {
+      throw new QueryError("QUERY_TIMEOUT", error.message);
+    }
     if (error?.code === "FORBIDDEN" || error?.code === "INVALID_INPUT" || error?.code === "TIME_LIMIT") {
       throw new QueryError(error.code, error.message);
     }

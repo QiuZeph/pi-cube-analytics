@@ -56,3 +56,22 @@ test("销售回合累计 Token 达到上限后阻止工具，下一轮恢复", (
   start();
   assert.equal(invoke(), undefined);
 });
+
+for (const cause of ["tool_calls", "token_budget"]) {
+  test("Pi reports " + cause + " as a non-retryable turn limit", () => {
+    const handlers = new Map();
+    const limits = [];
+    registerAnalyticsTools(
+      { on: (event, handler) => handlers.set(event, handler), registerTool() {} },
+      { beginTurn() {} }, true, undefined, 100, outcome => limits.push(outcome),
+    );
+    const ctx = { abort() {}, sessionManager: { getBranch: () => [] } };
+    if (cause === "token_budget") {
+      handlers.get("message_end")({ message: { role: "assistant", usage: { totalTokens: 100 } } }, ctx);
+    } else {
+      for (let index = 0; index < 9; index++) handlers.get("tool_call")({ toolName: "cube_search" }, ctx);
+    }
+    assert.deepEqual(limits.map(({ code, stage, cause, retryable }) => [code, stage, cause, retryable]),
+      [["TURN_LIMIT", cause === "token_budget" ? "plan" : "session", cause, false]]);
+  });
+}

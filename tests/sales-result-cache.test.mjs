@@ -36,7 +36,7 @@ test("result cache isolates scope, release and data versions and bypasses Redis 
   broken = true;
   assert.deepEqual(await east(query, options), [{ amount: 5 }]);
   assert.deepEqual(runtimeEvents.map(event => event.kind), [
-    "cache_miss", "cache_hit", "cache_miss", "cache_miss", "cache_miss", "cache_read_error",
+    "cache_miss", "cache_hit", "cache_miss", "cache_miss", "cache_miss", "cache_read_error", "degraded",
   ]);
   assert.equal(runtimeEvents[1].requestId, "second");
 });
@@ -99,4 +99,16 @@ test("month versions isolate unrelated periods and invalidate spanning queries",
   assert.deepEqual(await sample(), [4, 2, 5]);
   manifest = { revision: "c", global: "c", months: {} };
   assert.deepEqual(await sample(), [6, 7, 8]);
+});
+
+test("Redis failure reports sanitized degradation while returning source rows", async () => {
+  const events = [];
+  const load = cacheCubeLoad(async () => [{ amount: 3 }], {
+    async get() { throw new Error("sensitive"); },
+    async set() { assert.fail("read failed before forming a cache key"); },
+  }, { scope: { subject: "reader", accessTags: [], regions: [] }, release: "a", versionKey: "batch", ttl: 1 });
+  assert.deepEqual(await load({ measures: [], timezone: "UTC" }, { onRuntimeEvent: event => events.push(event) }),
+    [{ amount: 3 }]);
+  assert.deepEqual(events.filter(({ kind }) => kind === "degraded"),
+    [{ kind: "degraded", stage: "execute", cause: "redis_origin_fallback" }]);
 });

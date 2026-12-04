@@ -6,9 +6,11 @@ import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
   type AgentSessionEvent, type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
+import type { Degradation } from "../../application/runtime-events.ts";
+import type { ErrorResult } from "../../application/analytics.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { registerAnalyticsExtension } from "./analytics-extension.ts";
-import { hostError, maxSummaryLength, publishOutcome, type HostEvent, type Outcome } from "./host-events.ts";
+import { degradedProgress, hostError, maxSummaryLength, publishOutcome, type HostEvent, type Outcome } from "./host-events.ts";
 
 export type { HostEvent } from "./host-events.ts";
 
@@ -68,13 +70,19 @@ export async function createAnalyticsSession(identity: AnalyticsIdentity, option
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: "off",
   });
+  let onDegraded: ((event: Degradation) => void) | undefined;
+  let onLimit: ((outcome: ErrorResult) => void) | undefined;
+  let onDeadline: (() => void) | undefined;
   const loader = new DefaultResourceLoader({
     cwd: projectDirectory, agentDir: agentDirectory, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true, noThemes: true,
     disabledBuiltinExtensions: ["mcp", "codemode"],
     systemPrompt: await readFile(promptPath, "utf8"),
     extensionFactories: [
-      (pi) => registerAnalyticsExtension(pi, { profile: "sales", identity: scope, tracePath: join(directory, "trace.jsonl") }),
+      (pi) => registerAnalyticsExtension(pi, {
+        profile: "sales", identity: scope, tracePath: join(directory, "trace.jsonl"),
+        onDegraded: event => onDegraded?.(event), onLimit: outcome => onLimit?.(outcome), onDeadline: () => onDeadline?.(),
+      }),
       ...(options.additionalFactories ?? []),
     ],
   });
@@ -119,6 +127,18 @@ export async function createAnalyticsSession(identity: AnalyticsIdentity, option
       let outcome: Outcome | undefined;
       let settled = false;
       let sdkAborted = false;
+      let timedOut = false;
+      let limit: ErrorResult | undefined;
+      let degraded: true | undefined;
+      onDegraded = event => {
+        degraded = true;
+        emit(degradedProgress(event));
+      };
+      onLimit = outcome => { limit ??= outcome; };
+      onDeadline = () => { timedOut = true; };
+      function timeLimit() {
+        return hostError("TIME_LIMIT", { stage: "session", cause: "turn_timeout", retryable: true, degraded });
+      }
       let modelFailed = false;
       let bufferedText = "";
       function receive(event: AgentSessionEvent) {
@@ -165,12 +185,17 @@ export async function createAnalyticsSession(identity: AnalyticsIdentity, option
           });
         }
         if (turn.aborted) emit(hostError("CANCELLED"));
-        else if (sdkAborted) emit(hostError("TIME_LIMIT"));
-        else if (settled && outcome) emit(publishOutcome(outcome, bufferedText));
-        else emit(hostError(modelFailed ? "QUERY_FAILED" : "NO_RESULT"));
+        else if (limit) emit(publishOutcome(limit, "", degraded));
+        else if (sdkAborted || timedOut) emit(timeLimit());
+        else if (settled && outcome) emit(publishOutcome(outcome, bufferedText, degraded));
+        else emit(hostError(modelFailed ? "QUERY_FAILED" : "NO_RESULT", { degraded }));
       } catch {
-        emit(hostError(turn.aborted ? "CANCELLED" : "QUERY_FAILED"));
+        if (turn.aborted) emit(hostError("CANCELLED"));
+        else if (limit) emit(publishOutcome(limit, "", degraded));
+        else if (timedOut) emit(timeLimit());
+        else emit(hostError("QUERY_FAILED", { degraded }));
       } finally {
+        onDegraded = onLimit = onDeadline = undefined;
         unsubscribe();
         emit({ type: "done" });
       }

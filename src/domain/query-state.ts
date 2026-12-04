@@ -41,7 +41,7 @@ export type SalesPlan = {
 };
 
 type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE"
-  | "TIME_LIMIT" | "CLARIFICATION_REQUIRED" | "NO_REGION_RESULT" | "PLAN_SCOPE_UNSUPPORTED";
+  | "TIME_LIMIT" | "QUERY_TIMEOUT" | "CLARIFICATION_REQUIRED" | "NO_REGION_RESULT" | "PLAN_SCOPE_UNSUPPORTED";
 export type RepairField = Exclude<keyof QueryPatch, "mode" | "metric">;
 export type ServerCancellation = "acknowledged" | "not_found" | "unconfirmed";
 
@@ -59,10 +59,12 @@ export class QueryAborted extends Error {
 export class QueryError extends Error {
   readonly code: QueryErrorCode;
   readonly field?: RepairField;
-  constructor(code: QueryErrorCode, message: string, field?: RepairField) {
+  readonly timeoutCause?: "lock_wait" | "cube_timeout";
+  constructor(code: QueryErrorCode, message: string, field?: RepairField, timeoutCause?: QueryError["timeoutCause"]) {
     super(message);
     this.code = code;
     this.field = field;
+    if (timeoutCause) this.timeoutCause = timeoutCause;
   }
 }
 

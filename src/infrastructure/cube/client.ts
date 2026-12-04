@@ -125,6 +125,13 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
         if (response.status === 401 || response.status === 403) {
           throw new QueryError("FORBIDDEN", "Cube 拒绝访问，请检查凭据和查询权限。");
         }
+        if (path === "/load") {
+          const message = typeof result?.error === "string" ? result.error : "";
+          const lockWait = /ER_LOCK_WAIT_TIMEOUT|lock wait timeout/i.test(message);
+          if (lockWait || response.status === 504 || /query (?:execution )?(?:timed? ?out|time limit)|maximum statement execution time exceeded|ER_QUERY_TIMEOUT/i.test(message)) {
+            throw new QueryError("QUERY_TIMEOUT", "查询执行超时，请重试。", undefined, lockWait ? "lock_wait" : "cube_timeout");
+          }
+        }
         if (!response.ok) throw new Error("Cube " + path + " 返回 HTTP " + response.status + "，请求 " + requestId);
         if (!result || result.error) throw new Error("Cube " + path + " 返回错误，请求 " + requestId);
         return result;
@@ -133,6 +140,7 @@ export function createLocalCubeClient(identity?: AnalyticsIdentity) {
       if (path === "/load" && signal.aborted) {
         const serverCancellation = await cancelOnServer(requestId, authorization);
         if (options?.signal?.aborted) throw new QueryAborted(requestId, serverCancellation);
+        throw new QueryError("QUERY_TIMEOUT", "查询执行超时，请重试。", undefined, "cube_timeout");
       }
       throw error;
     }

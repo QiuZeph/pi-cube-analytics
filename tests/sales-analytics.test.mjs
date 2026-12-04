@@ -348,3 +348,46 @@ test("限定区域计划拒绝越区，并在两步之间撤销请求时停止",
   assert.equal(allowed.requests.length, 1);
   assert.equal(allowed.app.getState().last, undefined);
 });
+
+test("execution timeout has a receipt distinct from the turn deadline", async () => {
+  const { app } = setup(undefined, undefined, {
+    onExecute() { throw new DOMException("deadline", "TimeoutError"); },
+  });
+  app.beginTurn("上个月销售额");
+  const result = await app.query({ mode: "new", metric: "gross_revenue", time: { month: "last" } });
+  assert.deepEqual([result.code, result.stage, result.cause, result.retryable],
+    ["QUERY_TIMEOUT", "execute", "cube_timeout", true]);
+});
+
+test("repeated invalid query preserves the verified scope for the next question", async () => {
+  const { app } = setup();
+  app.beginTurn("上个月华东销售额");
+  const verified = await app.query({ mode: "new", metric: "gross_revenue", time: { month: "last" }, region: "east" });
+  app.beginTurn("沿用上个月的查询");
+  const invalid = { mode: "followup", groupBy: ["invalid"] };
+  assert.equal((await app.query(invalid)).code, "INVALID_INPUT");
+  const limited = await app.query(invalid);
+  assert.deepEqual([limited.code, limited.stage, limited.cause, limited.retryable],
+    ["TURN_LIMIT", "compile", "repeated_request", false]);
+  assert.deepEqual(app.getState().last, verified.state);
+  app.beginTurn("按商品分组");
+  const next = await app.query({ mode: "followup", groupBy: ["product"] });
+  assert.equal(next.kind, "result");
+  assert.equal(next.state.region, "east");
+  assert.deepEqual(next.state.time, verified.state.time);
+});
+
+test("budget stop retains a fresh validated preview for a follow-up", async () => {
+  const { app, requests } = setup();
+  app.beginTurn("上个月华东销售额");
+  const preview = await app.query({ mode: "new", metric: "gross_revenue", time: { month: "last" }, region: "east" },
+    undefined, async () => true);
+  assert.equal(preview.code, "QUERY_PREVIEW");
+  assert.equal(requests.length, 0);
+  app.retainValidated();
+  app.beginTurn("按商品分组");
+  const followup = await app.query({ mode: "followup", groupBy: ["product"] });
+  assert.equal(followup.kind, "result");
+  assert.equal(followup.state.region, "east");
+  assert.deepEqual(followup.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
+});

@@ -7,9 +7,9 @@ import examples from "../../../config/sales-exemplars.json" with { type: "json" 
 import { registerAnalyticsTools } from "./analytics-tools.ts";
 import { installSalesTracing } from "./sales-tracing.ts";
 import { createPiMcpClient } from "./mcp-client.ts";
-import type { RecordRuntimeEvent } from "../../application/runtime-events.ts";
+import type { Degradation, RecordRuntimeEvent } from "../../application/runtime-events.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
-import { createAnalytics } from "../../application/analytics.ts";
+import { createAnalytics, type ErrorResult } from "../../application/analytics.ts";
 import { canAccess, mentionedMetrics, metricCandidate } from "../../application/catalog-search.ts";
 import { fewShotMode, retrieveExamples, type Example, type VectorExampleLookup } from "../../application/few-shot.ts";
 import { createVectorExampleLookup } from "../../infrastructure/search/few-shot-vectors.ts";
@@ -33,7 +33,15 @@ const salesInstructions = [
   "用户确认指标后调用 cube_query 恢复原草稿。利润、毛利润、净利润属于单独指标，当前目录未开放。用户问利润时先用 cube_search 搜索利润，不用销售额或净收入代替。其他未知指标也先按原词搜索。",
 ].join("\n");
 
-type ExtensionOptions = { profile?: string; identity?: AnalyticsIdentity; tracePath?: string; lookupExamples?: VectorExampleLookup };
+type ExtensionOptions = {
+  profile?: string;
+  identity?: AnalyticsIdentity;
+  tracePath?: string;
+  lookupExamples?: VectorExampleLookup;
+  onDegraded?: (event: Degradation) => void;
+  onLimit?: (outcome: ErrorResult) => void;
+  onDeadline?: () => void;
+};
 
 export async function registerAnalyticsExtension(pi: ExtensionAPI, options: ExtensionOptions = {}) {
   const { name, config, snapshotPath } = catalogProfile(options.profile ?? process.env.ANALYTICS_PROFILE);
@@ -42,7 +50,10 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   if (fixedNow && !Number.isFinite(fixedNow.getTime())) throw new Error("销售验收日期无效。");
   const client = createLocalCubeClient();
   let tracing: ReturnType<typeof installSalesTracing> | undefined;
-  const onRuntimeEvent: RecordRuntimeEvent = event => tracing?.recordRuntimeEvent(event);
+  const onRuntimeEvent: RecordRuntimeEvent = event => {
+    tracing?.recordRuntimeEvent(event);
+    if (event.kind === "degraded") options.onDegraded?.(event);
+  };
   let search = sales ? await loadReleasedSearch(client.meta, onRuntimeEvent) : {};
   const snapshot = search.catalog ?? await readVerifiedCatalog(snapshotPath, config, await client.meta());
   const execute = options.identity ? createLocalCubeClient(options.identity).load : client.load;
@@ -114,7 +125,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     selectExamples = async ({ metric }, question) => {
       const eligible = allowedExamples.filter(({ turns }) =>
         turns.every(({ query }) => !query.metric || query.metric === metric));
-      const selection = await retrieveExamples(mode, question, eligible, lookup);
+      const selection = await retrieveExamples(mode, question, eligible, lookup, onRuntimeEvent);
       chosen = selection.chosen;
       salesTracing.setContext({ fewShotRecalledIds: selection.recalled, fewShotSource: selection.source });
       return chosen.length > 0;
@@ -129,5 +140,14 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       return { messages: [{ ...system, sections: { ...system.sections, analyticsExamples: examplesText } }, ...messages.slice(1)] };
     });
   }
-  registerAnalyticsTools(pi, analytics, sales, selectExamples);
+  registerAnalyticsTools(pi, analytics, sales, selectExamples, undefined, outcome => {
+    analytics.retainValidated();
+    tracing?.recordRuntimeEvent({
+      kind: "failure", code: "TURN_LIMIT", stage: outcome.stage, cause: outcome.cause, retryable: false,
+    });
+    options.onLimit?.(outcome);
+  }, () => {
+    tracing?.recordRuntimeEvent({ kind: "failure", code: "TIME_LIMIT", stage: "session", cause: "turn_timeout", retryable: true });
+    options.onDeadline?.();
+  });
 }

@@ -12,7 +12,7 @@ type Settings = { scope: AnalyticsIdentity; release: string; versionKey: string;
 export function cacheCubeLoad(load: Load, cache: Cache, { scope, release, versionKey, ttl }: Settings): Load {
   return async (query, options) => {
     options?.signal?.throwIfAborted();
-    const record = (kind: Exclude<RuntimeEvent["kind"], "value_search_fallback">) =>
+    const record = (kind: Extract<RuntimeEvent["kind"], `cache_${string}`>) =>
       options?.onRuntimeEvent?.({ kind, requestId: options.requestId });
     let key: string | undefined;
     try {
@@ -39,6 +39,7 @@ export function cacheCubeLoad(load: Load, cache: Cache, { scope, release, versio
     } catch {
       options?.signal?.throwIfAborted();
       record("cache_read_error");
+      options?.onRuntimeEvent?.({ kind: "degraded", stage: "execute", cause: "redis_origin_fallback" });
     }
     const rows = await load(query, { ...options, fresh: true });
     options?.signal?.throwIfAborted();
@@ -47,6 +48,7 @@ export function cacheCubeLoad(load: Load, cache: Cache, { scope, release, versio
       catch {
         options?.signal?.throwIfAborted();
         record("cache_write_error");
+        options?.onRuntimeEvent?.({ kind: "degraded", stage: "execute", cause: "redis_write_error" });
       }
     }
     options?.signal?.throwIfAborted();
