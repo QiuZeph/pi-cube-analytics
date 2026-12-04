@@ -89,6 +89,7 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
           Object.fromEntries(projection.map(({ source, key }) => [key, cell(row[source], source === metric.member)]))),
         truncated: rows.length > state.limit,
         query,
+        cubeQuery: query,
       };
     },
   };

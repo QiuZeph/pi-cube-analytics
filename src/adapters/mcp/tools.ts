@@ -80,7 +80,7 @@ export function createSalesMcp(createApp: () => Analytics | Promise<Analytics>, 
     const traceId = localPiClient ? z.uuid().safeParse(_meta?.["analytics/requestId"]).data : undefined;
     const result = await app.queryStructured(input, signalFor(signal), traceId);
     if (result.kind !== "result" || localPiClient) return complete("cube_query", result);
-    const { query: _query, ...businessResult } = result;
+    const { query: _query, cubeQuery: _cubeQuery, ...businessResult } = result;
     return complete("cube_query", businessResult);
   });
 

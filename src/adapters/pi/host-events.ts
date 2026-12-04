@@ -106,7 +106,7 @@ export function publishOutcome(outcome: Outcome, bufferedText = "", degraded?: t
         type: "result" as const, message: resultSummary(outcome, bufferedText), columns,
         rows: outcome.rows.map((row) => Object.fromEntries(columns.map(({ key }) => [key, row[key]]))),
         metric: { id, title, definition, unit }, time: scope.time, scope,
-        ...(outcome.query === undefined ? {} : { cubeQuery: outcome.query }),
+        ...(outcome.cubeQuery === undefined ? {} : { cubeQuery: outcome.cubeQuery }),
         requestId: outcome.requestId, catalogVersion: outcome.catalogVersion, timezone: outcome.timezone,
         regionLabel: outcome.regionLabel, ...(outcome.productLabel ? { productLabel: outcome.productLabel } : {}), truncated: outcome.truncated, steps: stepsOf(outcome),
       };

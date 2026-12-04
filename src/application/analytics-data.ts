@@ -17,6 +17,8 @@ export type AnalyticsTable = {
   truncated: boolean;
   // Retained for verification. Business rules do not inspect the underlying request.
   query?: unknown;
+  // The Cube adapter sets this from the query it submitted to load.
+  cubeQuery?: import("../infrastructure/cube/client.ts").CubeQuery;
 };
 
 export type AnalyticsData = {
