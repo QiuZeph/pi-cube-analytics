@@ -1,3 +1,11 @@
+import { mkdtemp, writeFile, unlink, rmdir } from "node:fs/promises";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { degradedProgress, publishOutcome } from "../src/adapters/pi/host-events.ts";
+import { createAnalytics } from "../src/application/analytics.ts";
+import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.ts";
+import salesCatalog from "../config/catalog.sales.zh-CN.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
@@ -34,7 +42,7 @@ async function start(t, createSession, serverOptions = {}) {
     const { sessionId } = await response.json();
     return "/api/sessions/" + sessionId;
   };
-  return { send, newSession };
+  return { send, newSession, url };
 }
 
 test("SSE requires an identity, keeps sessions separate and forwards structured events", async (t) => {
@@ -195,4 +203,83 @@ test("expired login credentials cancel even a currently running query", async (t
   assert.equal(abortCount, 1);
   await activeResponse.text();
   assert.equal((await send(path + "/ask", "east", "POST", { question: "过期后不可继续" })).status, 401);
+});
+
+test("demo mounts the three static assets with media types and no-store", async t => {
+  const demoRoot = await mkdtemp(join(tmpdir(), "analytics-demo-"));
+  const assets = { "index.html": "text/html", "app.js": "text/javascript", "style.css": "text/css" };
+  for (const file of Object.keys(assets)) {
+    await writeFile(join(demoRoot, file), file);
+  }
+  t.after(async () => {
+    for (const file of Object.keys(assets)) await unlink(join(demoRoot, file));
+    await rmdir(demoRoot);
+  });
+  const { send } = await start(t, async () => assert.fail("session creation"), { demoRoot });
+  for (const [file, type] of Object.entries(assets)) {
+    const response = await send("/demo/" + (file === "index.html" ? "" : file), undefined, "GET");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), type + "; charset=utf-8");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(await response.text(), file);
+  }
+});
+
+test("demo rejects literal and encoded traversal with 404", async t => {
+  const { url } = await start(t, async () => assert.fail("session creation"), { demoRoot: tmpdir() });
+  for (const path of ["/demo/../api/sessions", "/demo/%2e%2e/api/sessions", "/demo/%2e%2e%2fsecret", "/demo/nested/app.js"]) {
+    const status = await new Promise((resolve, reject) => {
+      request(url, { method: "GET", path }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      }).on("error", reject).end();
+    });
+    assert.equal(status, 404);
+  }
+});
+
+test("demo rejects non-GET and API still requires authentication", async t => {
+  const { send } = await start(t, async () => assert.fail("session creation"), { demoRoot: tmpdir() });
+  const denied = await send("/demo/", undefined, "POST");
+  assert.equal(denied.status, 405);
+  assert.equal(denied.headers.get("allow"), "GET");
+  assert.equal((await send("/api/sessions")).status, 401);
+});
+
+test("SSE preserves degradation and error receipts and emits the Cube load query", async t => {
+  const snapshot = { ...salesCatalog, version: "test",
+    metrics: salesCatalog.metrics.map(metric => ({ ...metric, title: metric.aliases[0] })) };
+  let submitted;
+  const data = createCubeAnalytics(snapshot, async query => { submitted = query; return []; });
+  const { send, newSession } = await start(t, async () => ({
+    async ask(question, emit) {
+      emit(degradedProgress({ stage: "retrieve", cause: "milvus_keyword_fallback" }));
+      if (question === "超时") {
+        emit(publishOutcome({ kind: "error", code: "QUERY_TIMEOUT", message: "internal", stage: "execute",
+          cause: "lock_wait", retryable: true }, "", true));
+        return;
+      }
+      const app = createAnalytics({ catalog: data.catalog, data, accessTags: ["sales"], now: () => new Date(0) });
+      app.beginTurn(question);
+      const outcome = await app.query({ mode: "new", metric: "gross_revenue", time: { month: "2026-10" } });
+      emit(publishOutcome(outcome));
+    },
+    async abort() {}, dispose() {},
+  }));
+  const session = await newSession("east");
+  const ask = async question => {
+    const response = await send(session + "/ask", "east", "POST", { question });
+    return (await response.text()).split("\n").filter(line => line.startsWith("data: "))
+      .map(line => JSON.parse(line.slice(6)));
+  };
+  const [progress, result] = await ask("查询 2026 年 10 月的销售额");
+  assert.equal(progress.type, "progress");
+  assert.equal(progress.stage, "retrieve");
+  assert.equal(progress.degraded, true);
+  assert.equal(result.type, "result");
+  assert.deepEqual(result.cubeQuery, submitted);
+  assert.equal(result.cubeQuery.filters.length, 2);
+  const [, error] = await ask("超时");
+  assert.deepEqual(error, { type: "error", code: "QUERY_TIMEOUT", message: "查询执行超时，请重试。",
+    stage: "execute", cause: "lock_wait", retryable: true, degraded: true });
 });

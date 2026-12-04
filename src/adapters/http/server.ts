@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import type { HostEvent, HostSession } from "../pi/sdk-session.ts";
@@ -20,6 +23,7 @@ type Options = {
   auth: HttpAuth;
   createSession: (identity: AnalyticsIdentity, sessionId: string) => Promise<HostSession>;
   origin?: string;
+  demoRoot?: string;
   readiness?: () => Promise<boolean>;
   maxSessions?: number;
   maxSessionsPerSubject?: number;
@@ -38,6 +42,13 @@ type Entry = {
   closing?: Promise<void>;
 };
 const maxBodyBytes = 8192;
+const defaultDemoRoot = fileURLToPath(new URL("../../../examples/sse-demo/public/", import.meta.url));
+const demoAssets = new Map([
+  ["/demo/", ["index.html", "text/html"]],
+  ["/demo/index.html", ["index.html", "text/html"]],
+  ["/demo/app.js", ["app.js", "text/javascript"]],
+  ["/demo/style.css", ["style.css", "text/css"]],
+]);
 
 class HttpError extends Error {
   readonly status: number;
@@ -50,6 +61,29 @@ class HttpError extends Error {
 function json(response: ServerResponse, status: number, data: unknown) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   response.end(JSON.stringify(data));
+}
+
+async function serveDemo(request: IncomingMessage, response: ServerResponse, path: string, demoRoot: string) {
+  const asset = demoAssets.get(path);
+  if (!asset) throw new HttpError(404, "未找到演示资源。");
+  if (request.method !== "GET") {
+    response.setHeader("Allow", "GET");
+    throw new HttpError(405, "演示资源仅支持 GET。");
+  }
+  const [file, mime] = asset;
+  let body: Buffer;
+  try {
+    const root = await realpath(demoRoot);
+    const target = await realpath(join(root, file));
+    if (dirname(target) !== root || !(await stat(target)).isFile()) throw new HttpError(404, "未找到演示资源。");
+    body = await readFile(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "未找到演示资源。");
+    throw error;
+  }
+  response.writeHead(200, {
+    "Content-Type": mime + "; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+  }).end(body);
 }
 
 async function readQuestion(request: IncomingMessage) {
@@ -116,7 +150,7 @@ async function streamTurn(response: ServerResponse, session: HostSession, questi
 }
 
 export function createAnalyticsServer({
-  auth, createSession, origin, readiness, maxSessions = 64, maxSessionsPerSubject = 8,
+  auth, createSession, origin, demoRoot = defaultDemoRoot, readiness, maxSessions = 64, maxSessionsPerSubject = 8,
   sessionIdleTimeoutMs = 30 * 60_000, sessionSweepIntervalMs = 10_000, now = Date.now,
 }: Options) {
   for (const [name, value] of Object.entries({ maxSessions, maxSessionsPerSubject, sessionIdleTimeoutMs, sessionSweepIntervalMs })) {
@@ -172,10 +206,16 @@ export function createAnalyticsServer({
 
   const server = createServer({ headersTimeout: 10000, requestTimeout: 30000 }, async (request, response) => {
     try {
-      const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (request.headers.origin && request.headers.origin !== origin) {
         throw new HttpError(403, "请求来源不受信任。");
       }
+      // URL parsing removes dot segments. Match the raw target before parsing it.
+      const rawPath = (request.url ?? "/").split("?", 1)[0];
+      if (rawPath.startsWith("/demo/")) {
+        await serveDemo(request, response, rawPath, demoRoot);
+        return;
+      }
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
       await sweepSessions();
       if (await auth.handle?.(request, response, url)) return;
       if (url.pathname === "/health" && request.method === "GET") {
