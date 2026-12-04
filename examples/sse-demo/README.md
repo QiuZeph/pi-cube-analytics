@@ -58,3 +58,16 @@ node examples/sse-demo/mock/verify-mock.mjs
 ```
 
 该脚本会在临时随机端口启动 `mock-server.mjs`，自动完成静态白名单/路径穿越/405 校验、6+1 夹具与澄清二轮回放校验、取消后 409 重试恢复校验、以及前端静态文件禁用词检查，执行完毕自动关闭服务进程。
+
+## 真实服务联调记录
+
+2026-12-04，验证提交 `1d4557d`（`m1-4-closure`）。
+
+- 离线命令 `npm run typecheck`、`npm test`、`node examples/sse-demo/mock/verify-mock.mjs` 均退出 0，测试 128 通过、0 失败、8 跳过。
+- 依次运行 `docker compose --env-file .env -f deploy/compose.yaml up -d --wait mysql`、`docker compose --env-file .env -f deploy/compose.yaml up -d --no-deps --wait cube`，再以本地临时 Bearer 身份运行 `node --env-file=.env scripts/serve.ts`。服务监听 `127.0.0.1:3201`，固定业务时间为 `2026-11-30T12:00:00Z`。通过 Node `node:http` 发起请求并读取 SSE。
+- `GET /demo/`、`GET /demo/app.js`、`GET /demo/style.css` 均为 200，且无 `X-Mock` 响应头。原始路径 `GET /demo/../package.json` 返回 404，`POST /demo/` 返回 405。`GET /health` 返回 200 和 `{"status":"ready"}`。
+- `POST /api/sessions` 无认证返回 401，携带 Bearer 返回 201 与 `sessionId`。删除会话返回 204，对已删除会话再次问数返回 404。
+- 「2026年10月华东净收入是多少？」返回 `progress → progress → result → done`，`rows[0].net_revenue` 为 `"1536.00"` CNY，`requestId` 为 `13754f73-f0cb-4e38-a909-4c45ff05a16f`。
+- 「2026年10月华南收入是多少？」返回 `progress → progress → clarification → done`，指标选项为「销售总额」和「净收入」。同会话提交选项标签「净收入」，返回 `progress → progress → result → done`，`rows[0].net_revenue` 为 `"1345.00"` CNY，`requestId` 为 `dc7851d0-d80f-4b0a-befa-9d80d1cfd37d`。
+- 两次 `result` 均含 `rows`、`metric`、`scope`、`requestId`、`catalogVersion` 和 `cubeQuery`。`catalogVersion` 均为 `b1c8d8a8decaa401cf580e99055b83f28c5751ce6235722bdaa83542a8cf5726`。`cubeQuery` 的度量为 `sales_net.net_revenue`，地区分别为 `east` 和 `south`，时间范围为 `[2026-10-01, 2026-11-01)`（`Asia/Shanghai`）。
+- 证据日志 `F:/code/练习/实习准备/docs/evidence/m1/e2e-demo/e2e-demo-2026-12-04T11-16-00-081Z.log`，SHA-256 `dc3efc2cf4c78fcc5bf49d42f1f577d833cad23e48bef77ae2820e12658e6f1e`。
