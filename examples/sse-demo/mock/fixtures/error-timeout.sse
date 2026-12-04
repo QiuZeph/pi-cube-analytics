@@ -1,0 +1,11 @@
+event: progress
+data: {"type":"progress","stage":"plan","message":"正在处理问数请求。"}
+
+event: progress
+data: {"type":"progress","stage":"execute","message":"正在处理查询条件与数据。"}
+
+event: error
+data: {"type":"error","code":"QUERY_TIMEOUT","message":"执行阶段查询超时，请稍后重试。（mock 占位错误，非真实查询结果）","stage":"execute","cause":"cube_timeout","retryable":true,"degraded":false}
+
+event: done
+data: {"type":"done"}

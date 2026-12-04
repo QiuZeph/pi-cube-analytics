@@ -1,0 +1,14 @@
+event: progress
+data: {"type":"progress","stage":"plan","message":"正在处理问数请求。"}
+
+event: progress
+data: {"type":"progress","stage":"execute","message":"正在执行第 1 步：定位销售额最高的区域。"}
+
+event: progress
+data: {"type":"progress","stage":"execute","message":"正在执行第 2 步：查询华东区按商品销售额排名。"}
+
+event: result
+data: {"type":"result","message":"销售额最高的区域为华东区（642890.40 元），以下为该区域按商品销售额排名。（mock 占位数据，非真实查询结果）","columns":[{"key":"rank","title":"排名"},{"key":"product_name","title":"商品名称"},{"key":"sales_amount","title":"销售额（元）"},{"key":"share_ratio","title":"区域占比"}],"rows":[{"rank":1,"product_name":"云端协作专业版（年付）","sales_amount":"238410.00","share_ratio":"37.08%"},{"rank":2,"product_name":"企业数据连接器套件","sales_amount":"176520.40","share_ratio":"27.46%"},{"rank":3,"product_name":"安全审计增强包","sales_amount":"124960.00","share_ratio":"19.44%"},{"rank":4,"product_name":"私有部署基础授权","sales_amount":"103000.00","share_ratio":"16.02%"}],"metric":{"id":"sales_amount","title":"销售额（含税）","definition":"两步计划先定位目标区域，再在该区域范围内按商品降序汇总含税成交额。（mock 占位口径）","unit":"元"},"time":{"start":"2026-11-01","endExclusive":"2026-12-01"},"scope":{"metric":"sales_amount","groupBy":["product"],"region":"华东区","time":{"start":"2026-11-01","endExclusive":"2026-12-01"},"sort":{"field":"sales_amount","direction":"desc"},"limit":10},"requestId":"mock-req-twostep-20261204-003","catalogVersion":"mock-v2026.11.0","timezone":"Asia/Shanghai","regionLabel":"华东区","productLabel":"全部商品","truncated":false,"steps":[{"id":"top_region","requestId":"mock-req-step1-20261204-003a","region":{"id":"region-east","label":"华东区"},"value":"642890.40"},{"id":"product_ranking","requestId":"mock-req-step2-20261204-003b","dependsOn":"top_region"}],"cubeQuery":{"measures":["Sales.totalAmount"],"dimensions":["Products.name"],"filters":[{"member":"Regions.id","operator":"equals","values":["region-east"]}],"timeDimensions":[{"dimension":"Sales.orderDate","dateRange":["2026-11-01","2026-11-30"]}],"order":{"Sales.totalAmount":"desc"},"limit":10}}
+
+event: done
+data: {"type":"done"}

@@ -1,0 +1,11 @@
+event: progress
+data: {"type":"progress","message":"正在处理问数请求。"}
+
+event: progress
+data: {"type":"progress","message":"正在处理查询条件与数据。"}
+
+event: result
+data: {"type":"result","message":"2026年11月各区域销售额汇总完成。（mock 占位数据，旧版无新增可选字段）","columns":[{"key":"region_name","title":"区域"},{"key":"sales_amount","title":"销售额（元）"}],"rows":[{"region_name":"华东区","sales_amount":"642890.40"},{"region_name":"华北区","sales_amount":"358120.10"},{"region_name":"华南区","sales_amount":"283550.00"}],"metric":{"id":"sales_amount","title":"销售额（含税）","definition":"已完成订单含税成交总额，按区域汇总。（mock 占位口径）","unit":"元"},"time":{"start":"2026-11-01","endExclusive":"2026-12-01"},"scope":{"metric":"sales_amount","groupBy":["region"],"time":{"start":"2026-11-01","endExclusive":"2026-12-01"},"limit":100},"requestId":"mock-req-legacy-20261204-007","catalogVersion":"mock-v2026.10.0","timezone":"Asia/Shanghai","regionLabel":"全部区域","truncated":false}
+
+event: done
+data: {"type":"done"}

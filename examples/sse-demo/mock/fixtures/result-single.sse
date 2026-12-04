@@ -1,0 +1,11 @@
+event: progress
+data: {"type":"progress","stage":"plan","message":"正在处理问数请求。"}
+
+event: progress
+data: {"type":"progress","stage":"execute","message":"正在处理查询条件与数据。"}
+
+event: result
+data: {"type":"result","message":"2026年11月全部区域销售额合计 1284560.50 元。（mock 占位数据，非真实查询结果）","columns":[{"key":"metric_name","title":"指标"},{"key":"total_sales","title":"销售额（元）"}],"rows":[{"metric_name":"销售额（含税）","total_sales":"1284560.50"}],"metric":{"id":"sales_amount","title":"销售额（含税）","definition":"已完成订单的含税成交总额，不含已取消与全额退款订单。（mock 占位口径）","unit":"元"},"time":{"start":"2026-11-01","endExclusive":"2026-12-01"},"scope":{"metric":"sales_amount","groupBy":[],"time":{"start":"2026-11-01","endExclusive":"2026-12-01"},"limit":100},"requestId":"mock-req-single-20261204-001","catalogVersion":"mock-v2026.11.0","timezone":"Asia/Shanghai","regionLabel":"全部区域","truncated":false,"cubeQuery":{"measures":["Sales.totalAmount"],"dimensions":[],"timeDimensions":[{"dimension":"Sales.orderDate","dateRange":["2026-11-01","2026-11-30"]}],"limit":100}}
+
+event: done
+data: {"type":"done"}
