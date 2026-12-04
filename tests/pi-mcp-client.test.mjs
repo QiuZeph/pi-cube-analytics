@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import config from "../config/catalog.sales.zh-CN.json" with { type: "json" };
 import { createPiMcpClient } from "../src/adapters/pi/mcp-client.ts";
+import { QueryError } from "../src/domain/query-state.ts";
 import { createAnalytics } from "../src/application/analytics.ts";
 import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.ts";
 
@@ -40,6 +41,7 @@ test("Pi's MCP client carries the authorized scope, exact amount and Cube reques
   assert.equal(table.rows[0].gross_revenue, "12.34");
   assert.equal(calls[0].options.requestId, options.requestId);
   assert.deepEqual(table.query, calls[0].query);
+  assert.deepEqual(table.cubeQuery, calls[0].query);
   assert.equal(table.query.order, undefined, "撤销排序时不能由 MCP 重新加上默认排序");
   assert.deepEqual(calls[0].options.allowedRegions, ["east"]);
   await assert.rejects(client.execute({ ...state, region: "south" }, options), { code: "FORBIDDEN" });
@@ -75,4 +77,12 @@ test("cancelling Pi's MCP call aborts the Cube request and the next call can sti
   await result;
   assert.equal(await cancelled.promise, requestId);
   assert.deepEqual((await client.execute(state, { requestId: randomUUID(), signal: new AbortController().signal })).rows, []);
+});
+
+test("Pi's in-process MCP preserves the downstream lock-wait classification", async t => {
+  const client = createClient(t, async () => {
+    throw new QueryError("QUERY_TIMEOUT", "查询执行超时，请重试。", undefined, "lock_wait");
+  });
+  const options = { requestId: randomUUID(), signal: new AbortController().signal };
+  await assert.rejects(client.execute(state, options), { code: "QUERY_TIMEOUT", timeoutCause: "lock_wait" });
 });

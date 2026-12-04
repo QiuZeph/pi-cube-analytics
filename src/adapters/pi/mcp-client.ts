@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
+import type { CubeQuery } from "../../infrastructure/cube/client.ts";
 import type { AnalyticsData } from "../../application/analytics-data.ts";
 import type { Analytics, CatalogLookup } from "../../application/analytics.ts";
 import { QueryAborted, QueryError } from "../../domain/query-state.ts";
@@ -13,12 +14,17 @@ const dimension = z.object({
   id: z.string(), title: z.string(), aliases: z.array(z.string()), granularities: z.array(z.string()),
   values: z.array(z.object({ id: z.string(), label: z.string(), aliases: z.array(z.string()) })).optional(),
 });
-const failure = z.object({ kind: z.literal("error"), code: z.string(), message: z.string() });
+const failure = z.object({
+  kind: z.literal("error"), code: z.string(), message: z.string(),
+  cause: z.enum(["lock_wait", "cube_timeout", "turn_timeout"]).optional(),
+});
 const candidates = z.object({
   kind: z.literal("candidates"), ambiguous: z.boolean(), candidates: z.array(z.union([dimension, candidate])),
 });
 const table = z.object({
   kind: z.literal("result"), requestId: z.uuid(), truncated: z.boolean(), query: z.unknown(),
+  // This table arrives only from the in-process sales adapter.
+  cubeQuery: z.custom<CubeQuery>().optional(),
   columns: z.array(z.object({ key: z.string(), title: z.string() })),
   rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))),
 });
@@ -79,12 +85,12 @@ export function createPiMcpClient(createApp: () => Analytics) {
     }
     const result = table.safeParse(response).data;
     if (result && result.requestId === requestId) {
-      const { columns, rows, truncated, query } = result;
-      return { columns, rows, truncated, query };
+      const { columns, rows, truncated, query, cubeQuery } = result;
+      return { columns, rows, truncated, query, cubeQuery };
     }
     const error = failure.safeParse(response).data;
     if (error?.code === "QUERY_TIMEOUT") {
-      throw new QueryError("QUERY_TIMEOUT", error.message);
+      throw new QueryError("QUERY_TIMEOUT", error.message, undefined, error.cause === "lock_wait" ? "lock_wait" : "cube_timeout");
     }
     if (error?.code === "FORBIDDEN" || error?.code === "INVALID_INPUT" || error?.code === "TIME_LIMIT") {
       throw new QueryError(error.code, error.message);
