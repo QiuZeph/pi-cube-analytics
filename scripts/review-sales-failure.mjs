@@ -11,3 +11,4 @@ const entry = reviewFailure(JSON.parse(await readFile(path, "utf8")), item, reas
 await mkdir(reviewsDirectory, { recursive: true });
 await writeFile(new URL(entry.caseId + ".json", reviewsDirectory), JSON.stringify(entry, null, 2) + "\n", { flag: "wx" });
 console.log("失败案例已进入回归集：" + entry.caseId);
+console.log("审核人提供修正示例后可运行：node scripts/promote-failure-to-exemplar.mjs evaluation/reviewed/" + entry.caseId + ".json 修正示例.json");
