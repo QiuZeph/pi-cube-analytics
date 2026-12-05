@@ -67,3 +67,33 @@ test("用目录名称显示缺少 label 的维度候选", () => {
   assert.equal(event.type, "clarification");
   assert.deepEqual(event.options, [{ id: "order_date", label: "下单时间" }]);
 });
+
+test("chartHint falls back to table for scalar, empty, missing metric, and large categorical results", () => {
+  const columns = [{ key: "region.id" }, { key: "region.name" }, ...result.columns];
+  for (const fixture of [
+    result,
+    { ...result, columns, rows: [] },
+    { ...result, columns: columns.slice(0, 2), rows: [{}, {}] },
+    { ...result, columns, rows: Array.from({ length: 21 }, () => ({})) },
+  ]) {
+    assert.deepEqual(publishOutcome(fixture).chartHint, { type: "table" });
+  }
+});
+
+test("chartHint prefers category labels and falls back to the first non-metric column", () => {
+  const columns = [{ key: "region.id" }, { key: "region.name" }, ...result.columns, { key: "product.name" }];
+  const rows = Array.from({ length: 20 }, () => ({ gross_revenue: "12.0000" }));
+  const event = publishOutcome({ ...result, columns, rows });
+  assert.deepEqual(event.chartHint, {
+    type: "bar", xKey: "product.name", yKey: "gross_revenue", seriesLabel: "销售总额",
+  });
+  assert.equal(event.rows[0].gross_revenue, "12.0000");
+  assert.equal(publishOutcome({ ...result, rows, columns: [{ key: "region.id" }, ...result.columns] }).chartHint.xKey, "region.id");
+});
+
+test("chartHint uses the date axis even for a series longer than 20 rows", () => {
+  const columns = [{ key: "region.name" }, { key: "order_date" }, ...result.columns];
+  const rows = Array.from({ length: 21 }, () => ({ gross_revenue: null }));
+  assert.deepEqual(publishOutcome({ ...result, columns, rows }).chartHint,
+    { type: "line", xKey: "order_date", yKey: "gross_revenue", seriesLabel: "销售总额" });
+});

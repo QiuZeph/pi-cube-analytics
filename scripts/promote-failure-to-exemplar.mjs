@@ -11,7 +11,7 @@ import { caseDigest, loadSalesCases, reviewsDirectory } from "./evaluation/sales
 
 const shortText = z.string().trim().min(1).max(120);
 const question = z.string().trim().min(1).max(500);
-const metric = z.enum(["gross_revenue", "net_revenue"]);
+const metric = z.enum(["gross_revenue", "net_revenue", "discount_rate"]);
 const dimension = z.enum(["product", "region", "order_date"]);
 const region = z.enum(["east", "north", "south"]);
 const reviewId = z.string().regex(/^[a-z][a-z0-9-]{1,79}$/u);

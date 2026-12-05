@@ -2,7 +2,7 @@
   {
     "id": "north-october-gross-total",
     "pattern": "filter",
-    "keywords": ["筛选", "限定", "仅查", "单看", "全区", "合计"],
+    "keywords": ["筛选", "限定", "仅查", "单看", "全区", "合计", "多少", "汇总", "总计"],
     "turns": [
       {
         "question": "单看华北全区，2026 年 10 月的销售总额是多少？",
@@ -49,6 +49,112 @@
         "question": "把地区换到华东，其他条件照旧，取同口径的总额做对照。",
         "query": { "mode": "followup", "region": "east" },
         "evidence": { "columns": ["gross_revenue"], "rows": [["1585"]] }
+      }
+    ]
+  },
+  {
+    "id": "east-autumn-gross-trend",
+    "pattern": "trend",
+    "keywords": ["按月", "每月", "逐月", "趋势", "走势", "月度"],
+    "turns": [
+      {
+        "question": "把华东从 2026 年 10 月到 11 月的销售总额做成月度序列，月份从早到晚。",
+        "query": {"mode": "new", "metric": "gross_revenue", "groupBy": ["order_date"], "region": "east", "time": {"start": "2026-10-01", "endExclusive": "2026-12-01"}, "granularity": "month", "sort": {"field": "order_date", "direction": "asc"}},
+        "evidence": {"columns": ["order_date", "gross_revenue"], "rows": [["2026-10-01T00:00:00.000", "1585"], ["2026-11-01T00:00:00.000", "1500"]]}
+      }
+    ]
+  },
+  {
+    "id": "east-november-net-total",
+    "pattern": "filter",
+    "keywords": ["筛选", "限定", "仅查", "单看", "合计", "多少", "汇总", "总计"],
+    "turns": [
+      {
+        "question": "汇总 2026 年 11 月华东这一个区域的净收入。",
+        "query": {"mode": "new", "metric": "net_revenue", "region": "east", "time": {"month": "2026-11"}},
+        "evidence": {"columns": ["net_revenue"], "rows": [["1485"]]}
+      }
+    ]
+  },
+  {
+    "id": "north-october-net-product-ranking",
+    "pattern": "ranking",
+    "keywords": ["排行", "排名", "前三", "前五", "最高", "最低", "top"],
+    "turns": [
+      {
+        "question": "在华北 2026 年 10 月的商品里，按净收入由高到低取前两名。",
+        "query": {"mode": "new", "metric": "net_revenue", "groupBy": ["product"], "region": "north", "time": {"month": "2026-10"}, "sort": {"field": "net_revenue", "direction": "desc"}, "limit": 2},
+        "evidence": {"columns": ["product.id", "product.name", "net_revenue"], "rows": [["p06", "摄像头", "110"], ["p03", "显示器", "90"]]}
+      }
+    ]
+  },
+  {
+    "id": "north-to-south-october-net-comparison",
+    "pattern": "comparison",
+    "keywords": ["对照", "对比", "相比", "换到", "换成", "改看", "只改", "比较"],
+    "turns": [
+      {
+        "question": "做区域对照前，先记录华北 2026 年 10 月的净销售额作为参考。",
+        "query": {"mode": "new", "metric": "net_revenue", "region": "north", "time": {"month": "2026-10"}},
+        "evidence": {"columns": ["net_revenue"], "rows": [["290"]]}
+      },
+      {
+        "question": "将区域换成华南，沿用上轮月份和净额口径。",
+        "query": {"mode": "followup", "region": "south"},
+        "evidence": {"columns": ["net_revenue"], "rows": [["1345"]]}
+      }
+    ]
+  },
+  {
+    "id": "east-october-discount-total",
+    "pattern": "filter",
+    "keywords": ["筛选", "限定", "仅查", "单看", "合计", "多少", "汇总", "总计"],
+    "turns": [
+      {
+        "question": "限定在 2026 年 10 月的华东订单，汇总优惠率。",
+        "query": {"mode": "new", "metric": "discount_rate", "region": "east", "time": {"month": "2026-10"}},
+        "evidence": {"columns": ["discount_rate"], "rows": [["3.09"]]}
+      }
+    ]
+  },
+  {
+    "id": "east-autumn-discount-trend",
+    "pattern": "trend",
+    "keywords": ["按月", "每月", "逐月", "趋势", "走势", "月度"],
+    "turns": [
+      {
+        "question": "逐月列出华东 2026 年 10 月和 11 月的折扣率，按下单月份正序。",
+        "query": {"mode": "new", "metric": "discount_rate", "groupBy": ["order_date"], "region": "east", "time": {"start": "2026-10-01", "endExclusive": "2026-12-01"}, "granularity": "month", "sort": {"field": "order_date", "direction": "asc"}},
+        "evidence": {"columns": ["order_date", "discount_rate"], "rows": [["2026-10-01T00:00:00.000", "3.09"], ["2026-11-01T00:00:00.000", "1"]]}
+      }
+    ]
+  },
+  {
+    "id": "south-october-discount-product-ranking",
+    "pattern": "ranking",
+    "keywords": ["排行", "排名", "前三", "前五", "最高", "最低", "top"],
+    "turns": [
+      {
+        "question": "将 2026 年 10 月的华南商品按优惠率从高到低排列，展示前三项。",
+        "query": {"mode": "new", "metric": "discount_rate", "groupBy": ["product"], "region": "south", "time": {"month": "2026-10"}, "sort": {"field": "discount_rate", "direction": "desc"}, "limit": 3},
+        "evidence": {"columns": ["product.id", "product.name", "discount_rate"], "rows": [["p05", "扩展坞", "5"], ["p04", "耳机", "4.88"], ["p02", "鼠标", "4.62"]]}
+      }
+    ]
+  },
+  {
+    "id": "north-to-east-october-discount-comparison",
+    "pattern": "comparison",
+    "keywords": ["对照", "对比", "相比", "换到", "换成", "改看", "只改", "比较"],
+    "turns": [
+      {
+        "question": "做让利水平比较时，先把华北 2026 年 10 月的折扣率列出来。",
+        "query": {"mode": "new", "metric": "discount_rate", "region": "north", "time": {"month": "2026-10"}},
+        "evidence": {"columns": ["discount_rate"], "rows": [["4.92"]]}
+      },
+      {
+        "question": "同一月份按相同口径改看华东，作为对照。",
+        "query": {"mode": "followup", "region": "east"},
+        "evidence": {"columns": ["discount_rate"], "rows": [["3.09"]]}
       }
     ]
   }

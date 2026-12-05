@@ -9,7 +9,7 @@ import { installSalesTracing } from "./sales-tracing.ts";
 import { createPiMcpClient } from "./mcp-client.ts";
 import type { Degradation, RecordRuntimeEvent } from "../../application/runtime-events.ts";
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
-import { createAnalytics, type ErrorResult } from "../../application/analytics.ts";
+import { createAnalytics, mentionsRegion, type ErrorResult } from "../../application/analytics.ts";
 import { canAccess, mentionedMetrics, metricCandidate } from "../../application/catalog-search.ts";
 import { fewShotMode, retrieveExamples, type Example, type VectorExampleLookup } from "../../application/few-shot.ts";
 import { createVectorExampleLookup } from "../../infrastructure/search/few-shot-vectors.ts";
@@ -18,11 +18,14 @@ import { catalogProfile } from "../../infrastructure/cube/catalog-profile.ts";
 import { readVerifiedCatalog } from "../../infrastructure/cube/catalog.ts";
 import { createLocalCubeClient } from "../../infrastructure/cube/client.ts";
 
+import { normalize } from "../../domain/query-state.ts";
+
 const localDirectory = fileURLToPath(new URL("../../../.pi-local/", import.meta.url));
 const cliRegionInstructions = "华东、华南、华北的区域 ID 是 east、south、north。‘只看华南’用 mode=followup，region=south，仅提交变化字段。区域排名用 groupBy=[region]。";
 const salesInstructions = [
   "当前目录是销售演示，以下销售字段约定优先于通用示例。每次只调用一个工具。",
   "销售总额或销售额用 gross_revenue，净收入用 net_revenue；如果只说收入，先用 cube_ask(field=metric) 提交原题的完整草稿，不擅自选指标。",
+  "折扣率或优惠率用 discount_rate（单位 %）。",
   "商品、区域、下单时间分别用 product、region、order_date；按月趋势 groupBy=[order_date]，granularity=month，按 order_date 正序。",
   "用户提供商品名称时在草稿的 product 字段保留原词，口径确认后由程序检索和处理同名候选。用户直接提供商品 ID 时用 productId。追问改查全部商品时传 productId=null。",
   "按区域 ID 排序用 sort={field:region,direction:asc 或 desc}。口径澄清时必须把原问题的排序和行数限制也写进草稿。",
@@ -35,6 +38,7 @@ const salesInstructions = [
 
 type ExtensionOptions = {
   profile?: string;
+  snapshotPath?: string;
   identity?: AnalyticsIdentity;
   tracePath?: string;
   lookupExamples?: VectorExampleLookup;
@@ -55,7 +59,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     if (event.kind === "degraded") options.onDegraded?.(event);
   };
   let search = sales ? await loadReleasedSearch(client.meta, onRuntimeEvent) : {};
-  const snapshot = search.catalog ?? await readVerifiedCatalog(snapshotPath, config, await client.meta());
+  const snapshot = search.catalog ?? await readVerifiedCatalog(options.snapshotPath ?? snapshotPath, config, await client.meta());
   const execute = options.identity ? createLocalCubeClient(options.identity).load : client.load;
   const createData = (catalog: typeof snapshot) => createCubeAnalytics(catalog, sales
     ? (query, request) => withSalesResultCache(execute, options.identity, search.releaseDigest ?? catalog.version)(query, { ...request, onRuntimeEvent })
@@ -92,55 +96,79 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   const analytics = new Proxy(activeAnalytics, {
     get: (_target, key: keyof typeof activeAnalytics) => activeAnalytics[key],
   });
-  let selectExamples: Parameters<typeof registerAnalyticsTools>[3];
   const salesTracing = tracing;
   if (salesTracing) {
     const authorized = () => data.catalog.metrics.filter((metric) => canAccess(metric, accessTags));
     const scope = options.identity?.regions;
-    const regionLabels = data.catalog.dimensions.find(({ id }) => id === "region")?.values
-      ?.filter(({ id }) => scope?.includes(id)).map(({ id, label }) => label + "=" + id) ?? [];
+    const regions = () => data.catalog.dimensions.find(({ id }) => id === "region")?.values ?? [];
+    const regionLabels = regions().filter(({ id }) => scope?.includes(id)).map(({ id, label }) => label + "=" + id);
     const instructions = scope ? salesInstructions.replace(cliRegionInstructions,
       "区域授权由程序校验。已授权区域 " + (regionLabels.join("、") || "无")
       + "。区域筛选使用用户提到的名称或授权 ID。追问用 mode=followup，仅提交变化字段。区域排名用 groupBy=[region]。")
       : salesInstructions;
-    const allowedExamples = (examples as Example[]).filter(({ turns }) =>
-      turns.every(({ query }) => (!query.metric || authorized().some(({ id }) => id === query.metric))
-        && (!scope || !query.region || scope.includes(query.region))));
     const mode = fewShotMode(process.env.ANALYTICS_FEW_SHOT);
+    const maxExamples = Number(process.env.ANALYTICS_FEW_SHOT_K ?? 3);
+    if (!Number.isSafeInteger(maxExamples) || maxExamples < 1 || maxExamples > 3) {
+      throw new Error("ANALYTICS_FEW_SHOT_K 必须是 1 至 3 的整数。");
+    }
     const lookup = options.lookupExamples ?? (mode === "vector" ? createVectorExampleLookup() : undefined);
     let chosen: Example[] = [];
-    pi.on("before_agent_start", (event) => {
+    pi.on("before_agent_start", async (event) => {
       chosen = [];
       if (event.messageType !== "user") return;
-      const { pending, repair } = analytics.getState();
+      const { last, pending, repair } = analytics.getState();
       const originalQuestion = pending?.originalQuestion ?? repair?.originalQuestion ?? event.prompt;
+      const permitted = authorized();
+      const allowedIds = new Set(permitted.map(({ id }) => id));
+      const allowedExamples = (examples as Example[]).filter(({ turns }) =>
+        turns.every(({ query }) => (!query.metric || allowedIds.has(query.metric))
+          && (!scope || !query.region || scope.includes(query.region))));
+      const candidates = mentionedMetrics(originalQuestion, permitted);
+      const currentText = normalize(event.prompt);
+      const regionChange = /^(?:请)?(?:把(?:地区|区域)换到|换到|换成|改成|改看|只改成|只看|仅看|只查)\s*(.+?)\s*(?:[。！!？?])?$/u.exec(currentText)?.[1];
+      // Inherit only for a recognized scope-only edit. Free-form metric names can be absent from the catalog.
+      const followsRegion = regionChange !== undefined && regions().some(({ id, label, aliases }) =>
+        [id, label, ...aliases].some(name => normalize(name) === regionChange));
+      const scopeOnlyFollowup = followsRegion
+        || /^(?:请)?(?:再查一次|按月(?:看|汇总)|看(?:一下)?月度走势|(?:改看|改成|换成)(?:上个月|上个季度|全国|全部区域|\d{4}-\d{2}))\s*[。！!？?]?$/u.test(currentText);
+      const metric = candidates.length === 1 ? candidates[0].id
+        : candidates.length === 0 && last && !pending && !repair && scopeOnlyFollowup && allowedIds.has(last.metric)
+          ? last.metric : undefined;
+      const queryText = normalize(originalQuestion);
+      const blockedMetric = [originalQuestion, event.prompt].some((question) =>
+        mentionedMetrics(question, data.catalog.metrics).some(({ id }) => !allowedIds.has(id)));
+      const blockedRegion = scope && (!scope.length || regions().some(region =>
+        !scope.includes(region.id) && (mentionsRegion(queryText, region) || mentionsRegion(currentText, region))));
+      // The SDK has not processed the new user message yet, so a saved draft might be stale.
+      const currentCandidates = originalQuestion === event.prompt ? candidates : mentionedMetrics(event.prompt, permitted);
+      const matchesCurrent = originalQuestion === event.prompt || (currentCandidates.length === 1 && currentCandidates[0].id === metric);
+      const eligible = metric && matchesCurrent && !blockedMetric && !blockedRegion
+        && !/利润|\bprofit\b/iu.test(queryText + "\n" + currentText)
+        ? allowedExamples.filter(({ turns }) => turns.every(({ query }) => !query.metric || query.metric === metric))
+        : [];
+      const selection = await retrieveExamples(mode, originalQuestion, eligible, lookup, onRuntimeEvent);
+      chosen = selection.chosen.slice(0, maxExamples);
       salesTracing.setContext({
         originalQuestion,
-        authorizedCandidates: mentionedMetrics(originalQuestion, authorized()).map(metricCandidate),
+        authorizedCandidates: candidates.map(metricCandidate),
         fewShotMode: mode,
+        fewShotRecalledIds: selection.recalled,
+        fewShotSource: selection.source,
+        fewShotIds: chosen.map(({ id }) => id),
       });
       event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")
         + "\n" + instructions;
     });
-    selectExamples = async ({ metric }, question) => {
-      const eligible = allowedExamples.filter(({ turns }) =>
-        turns.every(({ query }) => !query.metric || query.metric === metric));
-      const selection = await retrieveExamples(mode, question, eligible, lookup, onRuntimeEvent);
-      chosen = selection.chosen;
-      salesTracing.setContext({ fewShotRecalledIds: selection.recalled, fewShotSource: selection.source });
-      return chosen.length > 0;
-    };
     pi.on("context_with_system", ({ messages }) => {
       const system = messages[0];
       if (system?.role !== "system" || !chosen.length) return;
-      const examplesText = "\n业务查询示例（只参考字段）\n" + JSON.stringify(chosen.map(({ turns }) =>
+      const examplesText = "\n业务查询示例仅用于参考 JSON 字段结构与参数类型。严禁照抄示例中的区域、时间、商品、排序方向或 limit，必须以当前用户问题及授权范围为准。遇到未开放指标或越权范围，严禁套用示例强行查询。\n" + JSON.stringify(chosen.map(({ turns }) =>
         turns.map(({ question, query }) => ({ question, query }))));
-      salesTracing.setContext({ fewShotIds: chosen.map(({ id }) => id) });
       chosen = [];
       return { messages: [{ ...system, sections: { ...system.sections, analyticsExamples: examplesText } }, ...messages.slice(1)] };
     });
   }
-  registerAnalyticsTools(pi, analytics, sales, selectExamples, undefined, outcome => {
+  registerAnalyticsTools(pi, analytics, sales, undefined, undefined, outcome => {
     analytics.retainValidated();
     tracing?.recordRuntimeEvent({
       kind: "failure", code: "TURN_LIMIT", stage: outcome.stage, cause: outcome.cause, retryable: false,

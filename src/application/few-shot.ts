@@ -1,14 +1,16 @@
 import type { RecordRuntimeEvent } from "./runtime-events.ts";
 import { normalize } from "../domain/query-state.ts";
 
+type ExampleMetric = "gross_revenue" | "net_revenue" | "discount_rate";
+
 type ExampleQuery = {
   mode: "new" | "followup";
-  metric?: "gross_revenue" | "net_revenue";
+  metric?: ExampleMetric;
   groupBy?: readonly ("product" | "region" | "order_date")[];
   region?: "east" | "south" | "north";
   time?: { month: string } | { start: string; endExclusive: string };
   granularity?: "month";
-  sort?: { field: "gross_revenue" | "net_revenue" | "order_date"; direction: "asc" | "desc" };
+  sort?: { field: ExampleMetric | "order_date"; direction: "asc" | "desc" };
   limit?: number;
 };
 

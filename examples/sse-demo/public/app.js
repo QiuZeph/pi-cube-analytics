@@ -6,9 +6,14 @@ const CANCEL_RETRY_DELAY_MS = 300;
 const EXAMPLE_QUESTIONS = [
   '查询上月总销售额',
   '按商品查看上月销售额排行',
+  '按月查看销售额趋势',
+  '按区域查看 2026 年 10 月折扣率',
   '按月查看今年各月收入',
   '找出销售额最高的区域并看其商品排名',
 ];
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let chartUidSeq = 0;
 
 const STAGE_LABELS = {
   plan: '规划',
@@ -740,6 +745,788 @@ function renderStepsReceipt(steps) {
   return wrap;
 }
 
+function createSvgEl(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null) {
+      node.setAttribute(k, String(v));
+    }
+  }
+  return node;
+}
+
+function appendSvgTitle(parent, text) {
+  const title = createSvgEl('title');
+  title.textContent = text;
+  parent.appendChild(title);
+  return title;
+}
+
+// Strictly used ONLY for SVG geometry coordinates; never for displayed numeric text
+function parseNumericForChartCoord(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const direct = Number(trimmed);
+    if (Number.isFinite(direct)) return direct;
+    const cleaned = trimmed.replace(/,/g, '').replace(/%$/, '');
+    if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+      const parsed = Number(cleaned);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+  }
+  return null;
+}
+
+// Preserve backend raw string verbatim; append metric.unit without reformatting digits
+function formatRawValueWithUnit(raw, unit) {
+  if (raw === null || raw === undefined) return '—';
+  const rawStr = typeof raw === 'string' ? raw : String(raw);
+  if (!rawStr.trim()) return '—';
+  const u = typeof unit === 'string' ? unit.trim() : '';
+  if (!u) return rawStr;
+  if (u === '%') {
+    return rawStr.endsWith('%') ? rawStr : `${rawStr}%`;
+  }
+  if (rawStr.endsWith(u)) return rawStr;
+  return `${rawStr} ${u}`;
+}
+
+function formatTimeAxisLabel(raw) {
+  if (raw === null || raw === undefined) return '—';
+  const s = String(raw).trim();
+  if (!s) return '—';
+  const monthIso = /^(\d{4}-\d{2})-01(?:T00:00:00(?:\.000)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(s);
+  if (monthIso) return monthIso[1];
+  const dayIso = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(s);
+  if (dayIso) return dayIso[1];
+  return s;
+}
+
+function truncateAxisLabel(text, maxUnits) {
+  let units = 0;
+  let out = '';
+  for (const ch of text) {
+    const w = ch.charCodeAt(0) <= 0x7f ? 1 : 2;
+    if (units + w > maxUnits) {
+      return out.length > 0 ? `${out}…` : `${ch}…`;
+    }
+    units += w;
+    out += ch;
+  }
+  return text;
+}
+
+function niceStep(roughStep) {
+  if (!Number.isFinite(roughStep) || roughStep <= 0) return 1;
+  const exp = Math.floor(Math.log10(roughStep));
+  const base = 10 ** exp;
+  const frac = roughStep / base;
+  let niceFrac = 1;
+  if (frac <= 1) niceFrac = 1;
+  else if (frac <= 2) niceFrac = 2;
+  else if (frac <= 2.5) niceFrac = 2.5;
+  else if (frac <= 5) niceFrac = 5;
+  else niceFrac = 10;
+  return niceFrac * base;
+}
+
+function computeNiceAxisScale(values, { includeZero = true } = {}) {
+  let minVal = Math.min(...values);
+  let maxVal = Math.max(...values);
+
+  if (includeZero) {
+    if (minVal > 0) minVal = 0;
+    if (maxVal < 0) maxVal = 0;
+  }
+
+  if (minVal === maxVal) {
+    if (maxVal === 0) {
+      return { min: 0, max: 4, ticks: [0, 1, 2, 3, 4] };
+    }
+    const pad = Math.abs(maxVal) * 0.2;
+    minVal = includeZero && maxVal > 0 ? 0 : minVal - pad;
+    maxVal = includeZero && maxVal < 0 ? 0 : maxVal + pad;
+  }
+
+  const rawSpan = maxVal - minVal;
+  const paddedMax = maxVal > 0 ? maxVal + rawSpan * 0.08 : maxVal;
+  const paddedMin = minVal < 0 ? minVal - rawSpan * 0.08 : minVal;
+
+  const targetIntervals = 4;
+  const step = niceStep((paddedMax - paddedMin) / targetIntervals);
+  const niceMin = Math.floor(paddedMin / step) * step;
+  const niceMax = Math.ceil(paddedMax / step) * step;
+
+  const ticks = [];
+  const count = Math.min(8, Math.round((niceMax - niceMin) / step));
+  for (let i = 0; i <= count; i += 1) {
+    const tick = Number((niceMin + i * step).toPrecision(10));
+    ticks.push(Object.is(tick, -0) ? 0 : tick);
+  }
+
+  return {
+    min: niceMin,
+    max: niceMax > niceMin ? niceMax : niceMin + 1,
+    ticks,
+  };
+}
+
+function formatAxisTick(val) {
+  const clean = (n) => String(Number(n.toFixed(4)));
+  const abs = Math.abs(val);
+  if (abs >= 1e8) return `${clean(val / 1e8)}亿`;
+  if (abs >= 1e4) return `${clean(val / 1e4)}万`;
+  return clean(val);
+}
+
+function buildBarPath(x, y, w, h, radius, roundTop) {
+  const r = Math.min(radius, w / 2, h);
+  if (r <= 0.2) {
+    return `M ${x},${y} H ${x + w} V ${y + h} H ${x} Z`;
+  }
+  if (roundTop) {
+    return [
+      `M ${x},${y + h}`,
+      `L ${x},${y + r}`,
+      `Q ${x},${y} ${x + r},${y}`,
+      `L ${x + w - r},${y}`,
+      `Q ${x + w},${y} ${x + w},${y + r}`,
+      `L ${x + w},${y + h}`,
+      'Z',
+    ].join(' ');
+  }
+  return [
+    `M ${x},${y}`,
+    `L ${x + w},${y}`,
+    `L ${x + w},${y + h - r}`,
+    `Q ${x + w},${y + h} ${x + w - r},${y + h}`,
+    `L ${x + r},${y + h}`,
+    `Q ${x},${y + h} ${x},${y + h - r}`,
+    'Z',
+  ].join(' ');
+}
+
+function resolveChartModel(evt, columns, rows) {
+  const hint = evt && evt.chartHint;
+  if (!hint || typeof hint !== 'object') return null;
+  if (hint.type !== 'bar' && hint.type !== 'line') return null;
+  if (!Array.isArray(rows) || rows.length < 2) return null;
+
+  const xKey = typeof hint.xKey === 'string' && hint.xKey.trim() ? hint.xKey.trim() : null;
+  const yKey = typeof hint.yKey === 'string' && hint.yKey.trim() ? hint.yKey.trim() : null;
+  if (!xKey || !yKey) return null;
+
+  const unit = evt.metric && typeof evt.metric.unit === 'string' ? evt.metric.unit.trim() : '';
+  const yCol = columns.find((c) => c && c.key === yKey);
+  const seriesLabel =
+    (typeof hint.seriesLabel === 'string' && hint.seriesLabel.trim()) ||
+    (evt.metric && typeof evt.metric.title === 'string' && evt.metric.title.trim()) ||
+    (yCol && yCol.title) ||
+    yKey;
+
+  const points = rows.map((row, index) => {
+    const safeRow = row && typeof row === 'object' ? row : {};
+    const rawX = safeRow[xKey];
+    const rawY = safeRow[yKey];
+    const numY = parseNumericForChartCoord(rawY);
+    const fullX =
+      rawX === null || rawX === undefined || String(rawX).trim() === '' ? '—' : String(rawX);
+    const displayY = numY === null ? '—' : formatRawValueWithUnit(rawY, unit);
+    return { index, rawX, fullX, rawY, numY, displayY };
+  });
+
+  const validValues = points.filter((p) => p.numY !== null).map((p) => p.numY);
+  if (validValues.length < 2) return null;
+
+  return {
+    recommendedType: hint.type,
+    xKey,
+    yKey,
+    seriesLabel,
+    unit,
+    points,
+    validValues,
+  };
+}
+
+function showChartTooltip(cardEl, tooltipEl, clientX, clientY, xText, seriesLabel, valueText) {
+  tooltipEl.replaceChildren();
+
+  const xDiv = document.createElement('div');
+  xDiv.className = 'chart-tooltip-x';
+  xDiv.textContent = xText;
+
+  const yDiv = document.createElement('div');
+  yDiv.className = 'chart-tooltip-y';
+  const labelSpan = document.createElement('span');
+  labelSpan.textContent = `${seriesLabel}：`;
+  const valStrong = document.createElement('strong');
+  valStrong.className = 'chart-tooltip-val';
+  valStrong.textContent = valueText;
+  yDiv.append(labelSpan, valStrong);
+
+  tooltipEl.append(xDiv, yDiv);
+  tooltipEl.hidden = false;
+
+  const cardRect = cardEl.getBoundingClientRect();
+  const tipRect = tooltipEl.getBoundingClientRect();
+  let left = clientX - cardRect.left + 12;
+  let top = clientY - cardRect.top - tipRect.height - 10;
+
+  if (left + tipRect.width > cardRect.width - 8) {
+    left = Math.max(8, clientX - cardRect.left - tipRect.width - 12);
+  }
+  if (left < 8) left = 8;
+  if (top < 8) {
+    top = Math.min(cardRect.height - tipRect.height - 8, clientY - cardRect.top + 14);
+  }
+  if (top < 8) top = 8;
+
+  tooltipEl.style.left = `${Math.round(left)}px`;
+  tooltipEl.style.top = `${Math.round(top)}px`;
+}
+
+function hideChartTooltip(tooltipEl) {
+  tooltipEl.hidden = true;
+}
+
+function bindTooltipHandlers(targetEl, cardEl, tooltipEl, point, seriesLabel, onActiveChange) {
+  const showFromEvent = (evt) => {
+    if (onActiveChange) onActiveChange(true);
+    let cx = evt.clientX;
+    let cy = evt.clientY;
+    if (typeof cx !== 'number' || typeof cy !== 'number' || (cx === 0 && cy === 0)) {
+      const r = targetEl.getBoundingClientRect();
+      cx = r.left + r.width / 2;
+      cy = r.top + r.height / 2;
+    }
+    showChartTooltip(cardEl, tooltipEl, cx, cy, point.fullX, seriesLabel, point.displayY);
+  };
+
+  const hide = () => {
+    if (onActiveChange) onActiveChange(false);
+    hideChartTooltip(tooltipEl);
+  };
+
+  targetEl.addEventListener('mouseenter', showFromEvent);
+  targetEl.addEventListener('mousemove', showFromEvent);
+  targetEl.addEventListener('mouseleave', hide);
+  targetEl.addEventListener('focus', showFromEvent);
+  targetEl.addEventListener('blur', hide);
+}
+
+function buildBarChartCard(model) {
+  chartUidSeq += 1;
+  const uid = `bar-${chartUidSeq}`;
+  const card = document.createElement('div');
+  card.className = 'chart-card';
+
+  const frame = document.createElement('div');
+  frame.className = 'chart-frame';
+
+  const tooltip = document.createElement('div');
+  tooltip.className = 'chart-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+
+  const n = model.points.length;
+  const svgWidth = Math.max(640, n * 102 + 96);
+  const svgHeight = 286;
+  const pad = { top: 34, right: 24, bottom: 50, left: 62 };
+  const plotW = svgWidth - pad.left - pad.right;
+  const plotH = svgHeight - pad.top - pad.bottom;
+
+  const scale = computeNiceAxisScale(model.validValues, { includeZero: true });
+  const yToPx = (val) =>
+    pad.top + plotH - ((val - scale.min) / (scale.max - scale.min)) * plotH;
+  const zeroY = Math.max(pad.top, Math.min(pad.top + plotH, yToPx(0)));
+
+  const svg = createSvgEl('svg', {
+    class: 'chart-svg',
+    viewBox: `0 0 ${svgWidth} ${svgHeight}`,
+    role: 'img',
+    'aria-label': `${model.seriesLabel} 柱状图`,
+  });
+  if (n > 7) {
+    svg.style.minWidth = `${svgWidth}px`;
+  }
+
+  // Bar gradient definition
+  const defs = createSvgEl('defs');
+  const grad = createSvgEl('linearGradient', {
+    id: `${uid}-fill`,
+    x1: '0',
+    y1: '0',
+    x2: '0',
+    y2: '1',
+  });
+  grad.append(
+    createSvgEl('stop', { offset: '0%', 'stop-color': '#2563eb' }),
+    createSvgEl('stop', { offset: '100%', 'stop-color': '#1d4ed8' })
+  );
+  defs.appendChild(grad);
+  svg.appendChild(defs);
+
+  // Horizontal grid lines and Y-axis ticks
+  const gridLayer = createSvgEl('g');
+  for (const tick of scale.ticks) {
+    const y = yToPx(tick);
+    const isZero = tick === 0;
+    gridLayer.appendChild(
+      createSvgEl('line', {
+        x1: pad.left,
+        y1: y,
+        x2: svgWidth - pad.right,
+        y2: y,
+        class: isZero ? 'svg-baseline' : 'svg-grid-line',
+      })
+    );
+    const tickLabel = createSvgEl('text', {
+      x: pad.left - 10,
+      y,
+      'text-anchor': 'end',
+      'dominant-baseline': 'middle',
+      class: 'svg-y-tick',
+    });
+    tickLabel.textContent = formatAxisTick(tick);
+    gridLayer.appendChild(tickLabel);
+  }
+  // Ensure bottom axis border is visible even when min < 0
+  if (scale.min < 0) {
+    gridLayer.appendChild(
+      createSvgEl('line', {
+        x1: pad.left,
+        y1: pad.top + plotH,
+        x2: svgWidth - pad.right,
+        y2: pad.top + plotH,
+        class: 'svg-baseline',
+      })
+    );
+  }
+  svg.appendChild(gridLayer);
+
+  // Bars & X-axis labels
+  const slotW = plotW / n;
+  const barW = Math.min(44, Math.max(18, slotW * 0.44));
+  const maxLabelUnits = Math.max(6, Math.floor((slotW - 10) / 6.2));
+  const barsLayer = createSvgEl('g');
+
+  model.points.forEach((pt, idx) => {
+    const slotX = pad.left + idx * slotW;
+    const cx = slotX + slotW / 2;
+
+    const group = createSvgEl('g', {
+      class: 'svg-bar-group',
+      tabindex: '0',
+      role: 'graphics-symbol',
+      'aria-label': `${pt.fullX}，${model.seriesLabel}：${pt.displayY}`,
+    });
+    appendSvgTitle(group, `${pt.fullX}：${pt.displayY}`);
+
+    // Subtle hover backdrop per column
+    group.appendChild(
+      createSvgEl('rect', {
+        x: slotX + 3,
+        y: pad.top,
+        width: Math.max(0, slotW - 6),
+        height: plotH,
+        rx: 3,
+        class: 'svg-slot-bg',
+      })
+    );
+
+    if (pt.numY !== null) {
+      const valY = yToPx(pt.numY);
+      const isPositive = pt.numY >= 0;
+      const rawH = Math.abs(zeroY - valY);
+      const barH = pt.numY === 0 ? 1.5 : Math.max(2, rawH);
+      const barTop = isPositive ? zeroY - barH : zeroY;
+      const barX = cx - barW / 2;
+
+      group.appendChild(
+        createSvgEl('path', {
+          d: buildBarPath(barX, barTop, barW, barH, 3.5, isPositive),
+          fill: `url(#${uid}-fill)`,
+          class: 'svg-bar-rect',
+        })
+      );
+
+      const valText = createSvgEl('text', {
+        x: cx,
+        y: isPositive ? Math.max(14, barTop - 7) : Math.min(pad.top + plotH + 12, barTop + barH + 13),
+        'text-anchor': 'middle',
+        class: 'svg-value-label',
+      });
+      valText.textContent = pt.displayY;
+      group.appendChild(valText);
+    } else {
+      const nullText = createSvgEl('text', {
+        x: cx,
+        y: zeroY - 8,
+        'text-anchor': 'middle',
+        class: 'svg-null-label',
+      });
+      nullText.textContent = '—';
+      group.appendChild(nullText);
+    }
+
+    const xLabel = createSvgEl('text', {
+      x: cx,
+      y: pad.top + plotH + 22,
+      'text-anchor': 'middle',
+      class: 'svg-axis-label',
+    });
+    xLabel.textContent = truncateAxisLabel(pt.fullX, maxLabelUnits);
+    appendSvgTitle(xLabel, pt.fullX);
+    group.appendChild(xLabel);
+
+    bindTooltipHandlers(group, card, tooltip, pt, model.seriesLabel);
+    barsLayer.appendChild(group);
+  });
+
+  svg.appendChild(barsLayer);
+  frame.appendChild(svg);
+  card.append(frame, tooltip);
+  return card;
+}
+
+function buildLineChartCard(model) {
+  chartUidSeq += 1;
+  const uid = `line-${chartUidSeq}`;
+  const card = document.createElement('div');
+  card.className = 'chart-card';
+
+  const frame = document.createElement('div');
+  frame.className = 'chart-frame';
+
+  const tooltip = document.createElement('div');
+  tooltip.className = 'chart-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+
+  const n = model.points.length;
+  const svgWidth = Math.max(640, n * 102 + 96);
+  const svgHeight = 286;
+  const pad = { top: 36, right: 44, bottom: 48, left: 62 };
+  const plotW = svgWidth - pad.left - pad.right;
+  const plotH = svgHeight - pad.top - pad.bottom;
+
+  const includeZero = model.validValues.every((v) => v >= 0);
+  const scale = computeNiceAxisScale(model.validValues, { includeZero });
+  const yToPx = (val) =>
+    pad.top + plotH - ((val - scale.min) / (scale.max - scale.min)) * plotH;
+  const baselineY = pad.top + plotH;
+
+  const xInset = Math.min(34, plotW / (n * 2));
+  const usableW = Math.max(1, plotW - xInset * 2);
+  const xAt = (idx) => (n === 1 ? pad.left + plotW / 2 : pad.left + xInset + (idx / (n - 1)) * usableW);
+
+  const svg = createSvgEl('svg', {
+    class: 'chart-svg',
+    viewBox: `0 0 ${svgWidth} ${svgHeight}`,
+    role: 'img',
+    'aria-label': `${model.seriesLabel} 折线图`,
+  });
+  if (n > 7) {
+    svg.style.minWidth = `${svgWidth}px`;
+  }
+
+  // Soft area gradient
+  const defs = createSvgEl('defs');
+  const areaGrad = createSvgEl('linearGradient', {
+    id: `${uid}-area`,
+    x1: '0',
+    y1: '0',
+    x2: '0',
+    y2: '1',
+  });
+  areaGrad.append(
+    createSvgEl('stop', { offset: '0%', 'stop-color': '#1d4ed8', 'stop-opacity': '0.20' }),
+    createSvgEl('stop', { offset: '100%', 'stop-color': '#1d4ed8', 'stop-opacity': '0.01' })
+  );
+  defs.appendChild(areaGrad);
+  svg.appendChild(defs);
+
+  // Horizontal grid lines and Y-axis ticks
+  const gridLayer = createSvgEl('g');
+  for (const tick of scale.ticks) {
+    const y = yToPx(tick);
+    const isBottom = tick === scale.min;
+    gridLayer.appendChild(
+      createSvgEl('line', {
+        x1: pad.left,
+        y1: y,
+        x2: svgWidth - pad.right,
+        y2: y,
+        class: isBottom ? 'svg-baseline' : 'svg-grid-line',
+      })
+    );
+    const tickLabel = createSvgEl('text', {
+      x: pad.left - 10,
+      y,
+      'text-anchor': 'end',
+      'dominant-baseline': 'middle',
+      class: 'svg-y-tick',
+    });
+    tickLabel.textContent = formatAxisTick(tick);
+    gridLayer.appendChild(tickLabel);
+  }
+  svg.appendChild(gridLayer);
+
+  // Contiguous non-null segments for area + polyline (safely breaks across null values)
+  const segments = [];
+  let currentSeg = [];
+  model.points.forEach((pt, idx) => {
+    if (pt.numY !== null) {
+      currentSeg.push({ x: xAt(idx), y: yToPx(pt.numY), pt });
+    } else if (currentSeg.length > 0) {
+      segments.push(currentSeg);
+      currentSeg = [];
+    }
+  });
+  if (currentSeg.length > 0) segments.push(currentSeg);
+
+  const seriesLayer = createSvgEl('g');
+  for (const seg of segments) {
+    if (seg.length < 2) continue;
+    const lineD = seg.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
+    const areaD = `${lineD} L ${seg[seg.length - 1].x.toFixed(2)},${baselineY.toFixed(2)} L ${seg[0].x.toFixed(2)},${baselineY.toFixed(2)} Z`;
+
+    seriesLayer.appendChild(
+      createSvgEl('path', {
+        d: areaD,
+        fill: `url(#${uid}-area)`,
+      })
+    );
+    seriesLayer.appendChild(
+      createSvgEl('path', {
+        d: lineD,
+        class: 'svg-line-path',
+      })
+    );
+  }
+  svg.appendChild(seriesLayer);
+
+  // Interactive hover crosshair
+  const crosshair = createSvgEl('line', {
+    x1: pad.left,
+    y1: pad.top,
+    x2: pad.left,
+    y2: baselineY,
+    class: 'svg-crosshair',
+    visibility: 'hidden',
+  });
+  svg.appendChild(crosshair);
+
+  // Points & time X-axis labels
+  const stepX = n > 1 ? usableW / (n - 1) : plotW;
+  const maxLabelUnits = Math.max(7, Math.floor((stepX - 6) / 6.2));
+  const pointsLayer = createSvgEl('g');
+
+  model.points.forEach((pt, idx) => {
+    const cx = xAt(idx);
+    const formattedX = formatTimeAxisLabel(pt.fullX);
+    const isTimeLike = /^\d{4}-\d{2}/.test(formattedX);
+
+    const xLabel = createSvgEl('text', {
+      x: cx,
+      y: baselineY + 22,
+      'text-anchor': 'middle',
+      class: isTimeLike ? 'svg-axis-label is-time' : 'svg-axis-label',
+    });
+    xLabel.textContent = truncateAxisLabel(formattedX, maxLabelUnits);
+    appendSvgTitle(xLabel, pt.fullX);
+    pointsLayer.appendChild(xLabel);
+
+    const group = createSvgEl('g', {
+      class: 'svg-point-group',
+      tabindex: '0',
+      role: 'graphics-symbol',
+      'aria-label': `${pt.fullX}，${model.seriesLabel}：${pt.displayY}`,
+    });
+    appendSvgTitle(group, `${pt.fullX}：${pt.displayY}`);
+
+    if (pt.numY !== null) {
+      const cy = yToPx(pt.numY);
+
+      // Generous invisible hit circle for easy hover
+      group.appendChild(
+        createSvgEl('circle', {
+          cx,
+          cy,
+          r: 14,
+          fill: 'transparent',
+        })
+      );
+
+      const dot = createSvgEl('circle', {
+        cx,
+        cy,
+        r: 4.5,
+        class: 'svg-point-dot',
+      });
+      group.appendChild(dot);
+
+      const valText = createSvgEl('text', {
+        x: cx,
+        y: Math.max(15, cy - 11),
+        'text-anchor': 'middle',
+        class: 'svg-value-label svg-value-halo',
+      });
+      valText.textContent = pt.displayY;
+      group.appendChild(valText);
+
+      bindTooltipHandlers(group, card, tooltip, pt, model.seriesLabel, (active) => {
+        dot.setAttribute('r', active ? '6' : '4.5');
+        crosshair.setAttribute('x1', String(cx));
+        crosshair.setAttribute('x2', String(cx));
+        crosshair.setAttribute('visibility', active ? 'visible' : 'hidden');
+      });
+    } else {
+      const cy = baselineY - 10;
+      group.appendChild(
+        createSvgEl('circle', {
+          cx,
+          cy,
+          r: 4,
+          class: 'svg-point-null',
+        })
+      );
+      const nullText = createSvgEl('text', {
+        x: cx,
+        y: cy - 9,
+        'text-anchor': 'middle',
+        class: 'svg-null-label',
+      });
+      nullText.textContent = '—';
+      group.appendChild(nullText);
+
+      bindTooltipHandlers(group, card, tooltip, pt, model.seriesLabel, (active) => {
+        crosshair.setAttribute('x1', String(cx));
+        crosshair.setAttribute('x2', String(cx));
+        crosshair.setAttribute('visibility', active ? 'visible' : 'hidden');
+      });
+    }
+
+    pointsLayer.appendChild(group);
+  });
+
+  svg.appendChild(pointsLayer);
+  frame.appendChild(svg);
+  card.append(frame, tooltip);
+  return card;
+}
+
+function buildResultVisualization(evt, columns, rows, tableWrap) {
+  const model = resolveChartModel(evt, columns, rows);
+  if (!model) {
+    return null;
+  }
+
+  const wrap = document.createElement('div');
+  wrap.style.display = 'flex';
+  wrap.style.flexDirection = 'column';
+  wrap.style.gap = '10px';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'result-toolbar';
+
+  const meta = document.createElement('div');
+  meta.className = 'result-chart-meta';
+  const seriesSpan = document.createElement('span');
+  seriesSpan.className = 'result-chart-series';
+  seriesSpan.textContent = model.seriesLabel;
+  meta.appendChild(seriesSpan);
+  if (model.unit) {
+    const unitSpan = document.createElement('span');
+    unitSpan.className = 'result-chart-unit';
+    unitSpan.textContent = `单位：${model.unit}`;
+    meta.appendChild(unitSpan);
+  }
+
+  const switcher = document.createElement('div');
+  switcher.className = 'view-switcher';
+  switcher.setAttribute('role', 'tablist');
+  switcher.setAttribute('aria-label', '结果视图切换');
+
+  const stage = document.createElement('div');
+  stage.className = 'chart-stage';
+
+  const cachedCards = { bar: null, line: null };
+  const modes = [
+    { key: 'bar', label: '柱状图' },
+    { key: 'line', label: '折线图' },
+    { key: 'table', label: '表格' },
+  ];
+  const buttons = new Map();
+
+  function setMode(nextMode) {
+    for (const [key, btn] of buttons.entries()) {
+      const active = key === nextMode;
+      btn.dataset.active = String(active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+
+    if (nextMode === 'table') {
+      stage.hidden = true;
+      tableWrap.hidden = false;
+      return;
+    }
+
+    tableWrap.hidden = true;
+    stage.hidden = false;
+    if (!cachedCards[nextMode]) {
+      cachedCards[nextMode] =
+        nextMode === 'bar' ? buildBarChartCard(model) : buildLineChartCard(model);
+    }
+    stage.replaceChildren(cachedCards[nextMode]);
+  }
+
+  modes.forEach((m, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'view-tab';
+    btn.setAttribute('role', 'tab');
+    btn.dataset.view = m.key;
+
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = m.label;
+    btn.appendChild(labelSpan);
+
+    if (m.key === model.recommendedType) {
+      const rec = document.createElement('span');
+      rec.className = 'rec-tag';
+      rec.textContent = '推荐';
+      btn.appendChild(rec);
+    }
+
+    btn.addEventListener('click', () => setMode(m.key));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const delta = e.key === 'ArrowRight' ? 1 : -1;
+        const target = modes[(idx + delta + modes.length) % modes.length];
+        setMode(target.key);
+        buttons.get(target.key)?.focus();
+      }
+    });
+
+    buttons.set(m.key, btn);
+    switcher.appendChild(btn);
+  });
+
+  toolbar.append(meta, switcher);
+  wrap.append(toolbar, stage, tableWrap);
+
+  setMode(model.recommendedType);
+  return wrap;
+}
+
 function renderResultEvent(turn, evt) {
   turn.result = evt;
   turn.inspectBtn.hidden = false;
@@ -829,7 +1616,13 @@ function renderResultEvent(turn, evt) {
     }
     table.appendChild(tbody);
     tableWrap.appendChild(table);
-    container.appendChild(tableWrap);
+
+    const vizWrap = buildResultVisualization(evt, columns, rows, tableWrap);
+    if (vizWrap) {
+      container.appendChild(vizWrap);
+    } else {
+      container.appendChild(tableWrap);
+    }
   }
 
   // Semantic layer query disclosure (hide completely when absent)

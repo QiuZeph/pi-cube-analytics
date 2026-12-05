@@ -113,7 +113,7 @@ function regionNames(value: DimensionValue) {
   return [value.id, value.label, ...value.aliases].map(normalize).filter(Boolean);
 }
 
-function mentionsRegion(question: string, value: DimensionValue) {
+export function mentionsRegion(question: string, value: DimensionValue) {
   const words: string[] = question.match(/[a-z0-9_-]+/gu) ?? [];
   return regionNames(value).some((name) => /^[a-z0-9_-]+$/u.test(name) ? words.includes(name) : question.includes(name));
 }

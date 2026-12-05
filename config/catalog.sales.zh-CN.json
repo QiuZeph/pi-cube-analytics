@@ -22,6 +22,17 @@
       "allowedFilters": ["region", "product", "order_date"],
       "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
+    },
+    {
+      "id": "discount_rate",
+      "view": "sales_discount",
+      "member": "sales_discount.discount_rate",
+      "aliases": ["折扣率", "平均折扣率", "优惠率", "让利率"],
+      "unit": "%",
+      "allowedGroupBy": ["product", "region", "order_date"],
+      "allowedFilters": ["region", "product", "order_date"],
+      "requiredFilters": ["order_date"],
+      "accessTags": ["sales"]
     }
   ],
   "dimensions": [

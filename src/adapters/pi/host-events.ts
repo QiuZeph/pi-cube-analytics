@@ -96,6 +96,26 @@ function resultSummary(result: Result, bufferedText: string) {
     ? fact : metric.title + "（" + metric.unit + "）查询返回 " + rows.length + " 行。" + suffix;
 }
 
+type ChartHint =
+  | { type: "table" }
+  | { type: "bar" | "line"; xKey: string; yKey: string; seriesLabel: string };
+
+function inferChartHint({ columns, rows, metric, state }: Result): ChartHint {
+  const keys = columns.map(({ key }) => key);
+  if (rows.length < 2 || !keys.includes(metric.id)) return { type: "table" };
+
+  const series = { yKey: metric.id, seriesLabel: metric.title };
+  if (state.granularity === "month" || keys.includes("order_date")) {
+    return { type: "line", xKey: "order_date", ...series };
+  }
+  if (rows.length <= 20) {
+    const xKey = ["product.name", "region.name", "customer.name"].find(key => keys.includes(key))
+      ?? keys.find(key => key !== metric.id);
+    if (xKey) return { type: "bar", xKey, ...series };
+  }
+  return { type: "table" };
+}
+
 export function publishOutcome(outcome: Outcome, bufferedText = "", degraded?: true) {
   switch (outcome.kind) {
     case "result": {
@@ -105,7 +125,7 @@ export function publishOutcome(outcome: Outcome, bufferedText = "", degraded?: t
       return {
         type: "result" as const, message: resultSummary(outcome, bufferedText), columns,
         rows: outcome.rows.map((row) => Object.fromEntries(columns.map(({ key }) => [key, row[key]]))),
-        metric: { id, title, definition, unit }, time: scope.time, scope,
+        metric: { id, title, definition, unit }, time: scope.time, scope, chartHint: inferChartHint(outcome),
         ...(outcome.cubeQuery === undefined ? {} : { cubeQuery: outcome.cubeQuery }),
         requestId: outcome.requestId, catalogVersion: outcome.catalogVersion, timezone: outcome.timezone,
         regionLabel: outcome.regionLabel, ...(outcome.productLabel ? { productLabel: outcome.productLabel } : {}), truncated: outcome.truncated, steps: stepsOf(outcome),

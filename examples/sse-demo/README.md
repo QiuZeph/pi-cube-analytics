@@ -3,7 +3,7 @@
 > **重要声明：本目录下的 `mock/` 服务与 `mock/fixtures/*.sse` 全部为 mock 占位数据，非真实查询结果。**
 > 连接本地 mock 服务时，页面右上角会自动显示醒目的 `MOCK` 徽标（基于响应头 `X-Mock: 1`）。
 
-本演示页严格遵循接口契约 v1.0，前端静态目录 `public/` 仅包含 `index.html`、`app.js`、`style.css` 三个原生文件（无构建步骤、无 npm 依赖、所有接口使用相对路径 `/api/...`），可直接由真实服务端 `GET /demo/*` 同源托管，或通过本地 mock 服务独立运行。
+本演示页严格遵循接口契约 v1.1（向前兼容 v1.0），前端静态目录 `public/` 仅包含 `index.html`、`app.js`、`style.css` 三个原生文件（无构建步骤、无 npm 依赖、无外部图表库或 CDN、原生 SVG DOM 绘图、所有接口使用相对路径 `/api/...`），可直接由真实服务端 `GET /demo/*` 同源托管，或通过本地 mock 服务独立运行。
 
 ## 快速启动（无需 Docker）
 
@@ -33,12 +33,14 @@ node examples/sse-demo/mock/mock-server.mjs
 | 夹具文件 | 触发示例 / 关键词 | 验证要点 |
 | --- | --- | --- |
 | `result-single.sse` | `查询上月总销售额`（默认） | 单值结果、字符串金额原值展示、口径卡片、左闭右开时间区间、`requestId` 一键复制、`cubeQuery` 折叠区 |
-| `result-table-truncated.sse` | `按商品查看上月销售额排行`（含 `商品`/`截断`/`明细`/`排行`） | 多行表格、`truncated: true` 顶部警示、`null` 显示为 `—`、`productLabel` 展示 |
+| `result-table-truncated.sse` | `按商品查看上月销售额排行`（含 `商品`/`截断`/`明细`/`排行`） | 柱状图 `chartHint`（推荐视图 + `柱状图`/`折线图`/`表格` 切换）、`truncated: true` 顶部警示、`null` 显示为 `—`、`productLabel` 展示 |
+| `result-trend-line.sse` | `按月查看销售额趋势`（含 `趋势`/`trend`/`按月`） | 折线图 `chartHint`（推荐视图、面积渐变填充、时间戳横轴格式化为 `YYYY-MM`、悬浮提示保留完整信息与原值字符串） |
+| 动态折扣率示例 | `按区域查看 2026 年 10 月折扣率`（含 `折扣率`/`优惠率`/`discount`） | 柱状图 `chartHint`、`%` 单位原值展示、除零 `null` 值安全跳过/显示 `—` |
 | `result-two-step.sse` | `找出销售额最高的区域并看其商品排名`（含 `两步` 或 `最高`+`区域`/`排名`） | `steps` 两步计划回执（区域定位 + 商品排名依赖关系） |
-| `clarification-metric.sse` | `按月查看今年各月收入`（含 `澄清`/`收入`） | 渲染可点击澄清选项按钮；点击任一选项以其 `label` 续问并在第二轮返回月度结果 |
+| `clarification-metric.sse` | `按月查看今年各月收入`（含 `澄清`/`收入`） | 渲染可点击澄清选项按钮；点击任一选项以其 `label` 续问并在第二轮返回月度折线图结果 |
 | `error-timeout.sse` | `测试查询超时`（含 `超时`/`timeout`） | `QUERY_TIMEOUT` 错误条、调试灰字 `stage`/`cause`、`retryable: true` 触发「重试」按钮 |
 | `degraded-progress.sse` | `测试降级回退`（含 `降级`/`degraded`/`回退`） | 时间线 `⚠ 已降级` 醒目标记与 `stage` 徽标，不中断流程并正常返回结果 |
-| `result-legacy.sse` | `旧版兼容测试`（含 `旧版`/`legacy`/`兼容`） | 不含任何拟新增可选字段（无 `stage`/`degraded`/`cubeQuery`/`steps`/`productLabel`），验证向前兼容与 `cubeQuery` 自动隐藏 |
+| `result-legacy.sse` | `旧版兼容测试`（含 `旧版`/`legacy`/`兼容`） | 不含任何拟新增可选字段（无 `stage`/`degraded`/`cubeQuery`/`steps`/`productLabel`/`chartHint`），验证向前兼容与视图切换条、`cubeQuery` 自动隐藏 |
 
 ### 其他交互与异常路径验证
 

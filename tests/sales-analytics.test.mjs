@@ -391,3 +391,44 @@ test("budget stop retains a fresh validated preview for a follow-up", async () =
   assert.equal(followup.state.region, "east");
   assert.deepEqual(followup.state.time, { start: "2026-10-01", endExclusive: "2026-11-01" });
 });
+
+test("discount_rate builds on sales_discount and maps finite decimals and null without relaxing amount precision", async () => {
+  const cubes = [
+    { view: "sales_gross", metric: "gross_revenue", title: "销售总额" },
+    { view: "sales_net", metric: "net_revenue", title: "净收入" },
+    { view: "sales_discount", metric: "discount_rate", title: "折扣率" },
+  ].map(({ view, metric, title }) => ({
+    measures: [{ name: view + "." + metric, type: "number", title, description: "测试口径" }],
+    dimensions: ["order_date", "product_id", "product_name", "region_id", "region_name"]
+      .map(member => ({ name: view + "." + member, type: member === "order_date" ? "time" : "string" })),
+  }));
+  const snapshot = buildCatalog(salesConfig, { cubes });
+  const metric = snapshot.metrics.find(({ id }) => id === "discount_rate");
+  assert.equal(metric?.member, "sales_discount.discount_rate");
+  assert.equal(metric.unit, "%");
+  assert.deepEqual(metric.aliases, ["折扣率", "平均折扣率", "优惠率", "让利率"]);
+  let value;
+  const data = createCubeAnalytics(snapshot, async ({ measures: [member] }) => [{ [member]: value }]);
+  const app = createAnalytics({
+    catalog: data.catalog, data, accessTags: ["sales"], now: () => new Date("2026-11-30T12:00:00Z"),
+  });
+  const time = { month: "2026-10" };
+  for (const [input, expected] of [[4.92, "4.92"], ["4.92", "4.92"], [null, null]]) {
+    value = input;
+    app.beginTurn("2026 年 10 月的优惠率");
+    const result = await app.query({ mode: "new", metric: "discount_rate", time });
+    assert.equal(result.kind, "result", result.code ?? result.message);
+    assert.deepEqual(result.rows, [{ discount_rate: expected }]);
+    assert.deepEqual(result.cubeQuery.measures, ["sales_discount.discount_rate"]);
+  }
+  value = Infinity;
+  app.beginTurn("2026 年 10 月的折扣率");
+  assert.equal((await app.query({ mode: "new", metric: "discount_rate", time })).code, "CUBE_UNAVAILABLE");
+  value = 4.92;
+  app.beginTurn("2026 年 10 月的销售额");
+  assert.equal((await app.query({ mode: "new", metric: "gross_revenue", time })).code, "CUBE_UNAVAILABLE");
+  app.beginTurn("2026 年 10 月的收入");
+  const clarification = await app.query({ mode: "new", time });
+  assert.equal(clarification.field, "metric");
+  assert.deepEqual(clarification.options.map(({ id }) => id), ["gross_revenue", "net_revenue"]);
+});

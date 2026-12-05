@@ -16,21 +16,26 @@ function setup(config = sales, lookupSemantic) {
 }
 
 test("exact ambiguous aliases take precedence and semantic hits cannot expand metric access", async () => {
-  let searches = 0;
+  const searches = [];
   const config = { ...sales, metrics: [...sales.metrics, {
     ...sales.metrics[0], id: "private_metric", accessTags: ["private"],
   }] };
   const { app } = setup(config, async (_kind, _term, allowed) => {
-    searches++;
-    assert.deepEqual(allowed, ["gross_revenue", "net_revenue"]);
+    searches.push(allowed);
     return [{ id: "private_metric", score: 1 }, { id: "net_revenue", score: 0.92 }];
   });
-  assert.equal((await app.search("收入", "metric")).ambiguous, true);
-  assert.equal(searches, 0);
-  assert.deepEqual((await app.search("扣完折扣收了多少钱", "metric")).candidates.map(({ id }) => id), ["net_revenue"]);
+  const income = await app.search("收入", "metric");
+  assert.equal(income.ambiguous, true);
+  assert.deepEqual(income.candidates.map(({ id }) => id), ["gross_revenue", "net_revenue"]);
+  assert.deepEqual(searches, []);
+  const net = await app.search("扣完折扣收了多少钱", "metric");
+  assert.deepEqual(net.candidates.map(({ id }) => id), ["net_revenue"]);
+  assert.deepEqual(searches, [["gross_revenue", "net_revenue", "discount_rate"]]);
 });
 
-for (const [metric, view] of [["gross_revenue", "sales_gross"], ["net_revenue", "sales_net"]]) {
+for (const [metric, view] of [
+  ["gross_revenue", "sales_gross"], ["net_revenue", "sales_net"], ["discount_rate", "sales_discount"],
+]) {
   test(metric + " resolves every member against its own view, including the required row scope", async () => {
     const { app, calls } = setup();
     const result = await app.queryStructured({ metric, groupBy: ["product"], productId: "p01", time,

@@ -25,3 +25,8 @@ cubes:
         description: 将订单明细的数量乘以单价并扣除该明细的折扣后求和，单位为人民币元。
         sql: "quantity * unit_price - discount_amount"
         type: sum
+      - name: discount_rate
+        title: 折扣率
+        description: 销售总额减去净收入后的差额占销售总额的百分比，保留两位小数。销售总额为零时返回空值。
+        sql: "ROUND(CASE WHEN {gross_revenue} = 0 THEN NULL ELSE ({gross_revenue} - {net_revenue}) * 100.0 / {gross_revenue} END, 2)"
+        type: number

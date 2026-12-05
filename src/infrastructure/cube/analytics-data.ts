@@ -7,10 +7,11 @@ import { buildQueryPlan } from "./query-plan.ts";
 
 type Load = (query: CubeQuery, options: RequestOptions) => Promise<Record<string, unknown>[]>;
 
-function cell(value: unknown, amount: boolean) {
-  if (amount && value !== null && value !== undefined) {
-    if (typeof value !== "string" && (typeof value !== "number" || !Number.isSafeInteger(value))) {
-      throw new QueryError("CUBE_UNAVAILABLE", "Cube 金额未以可精确表示的格式返回");
+function cell(value: unknown, unit?: string) {
+  if (unit !== undefined && value !== null && value !== undefined) {
+    const validNumber = typeof value === "number" && (unit === "%" ? Number.isFinite(value) : Number.isSafeInteger(value));
+    if (typeof value !== "string" && !validNumber) {
+      throw new QueryError("CUBE_UNAVAILABLE", unit === "%" ? "Cube 比率未以有效数值返回" : "Cube 金额未以可精确表示的格式返回");
     }
     return String(value);
   }
@@ -86,7 +87,7 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
       return {
         columns: projection.map(({ key, title }) => ({ key, title })),
         rows: rows.slice(0, state.limit).map((row) =>
-          Object.fromEntries(projection.map(({ source, key }) => [key, cell(row[source], source === metric.member)]))),
+          Object.fromEntries(projection.map(({ source, key }) => [key, cell(row[source], source === metric.member ? metric.unit : undefined)]))),
         truncated: rows.length > state.limit,
         query,
         cubeQuery: query,

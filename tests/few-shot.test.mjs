@@ -28,14 +28,28 @@ test("few-shot selection ranks unique keyword matches and keeps one example per 
 test("sales examples cover four patterns with fixture results and a minimal follow-up", async () => {
   const { chooseExamples } = await import("../src/application/few-shot.ts");
   const { default: examples } = await import("../config/sales-exemplars.json", { with: { type: "json" } });
-  const examplesByPattern = Object.fromEntries(examples.map((item) => [item.pattern, item]));
-  assert.deepEqual(Object.keys(examplesByPattern).sort(), ["comparison", "filter", "ranking", "trend"]);
-  assert.deepEqual(examplesByPattern.ranking.turns[0].evidence.rows.map(([id, , gross]) => [id, gross]),
+  assert.equal(examples.length, 12);
+  const examplesById = Object.fromEntries(examples.map((item) => [item.id, item]));
+  assert.deepEqual(examplesById["north-october-gross-total"].turns[0].evidence.rows, [["305"]]);
+  assert.deepEqual(examplesById["north-october-net-month"].turns[0].evidence.rows,
+    [["2026-10-01T00:00:00.000", "290"]]);
+  assert.deepEqual(examplesById["south-october-product-ranking"].turns[0].evidence.rows.map(([id, , gross]) => [id, gross]),
     [["p04", "410"], ["p02", "325"], ["p03", "260"]]);
-  const [first, followup] = examplesByPattern.comparison.turns;
+  const [first, followup] = examplesById["south-to-east-october-gross-comparison"].turns;
   assert.deepEqual(first.evidence.rows, [["1400"]]);
   assert.deepEqual(followup.query, { mode: "followup", region: "east" });
   assert.deepEqual(followup.evidence.rows, [["1585"]]);
+  for (const [metric, label] of [["gross_revenue", "销售额"], ["net_revenue", "净收入"], ["discount_rate", "折扣率"]]) {
+    const eligible = examples.filter(({ turns }) => turns[0].query.metric === metric);
+    for (const [pattern, question] of [
+      ["filter", "华北的" + label + "是多少"],
+      ["trend", "按月看" + label + "走势"],
+      ["ranking", label + "最高的商品排名"],
+      ["comparison", "换成华东作对比"],
+    ]) {
+      assert.equal(chooseExamples(question, eligible)[0]?.pattern, pattern, metric + ":" + pattern);
+    }
+  }
   assert.equal(chooseExamples("找出销售总额排行前三的产品", examples)[0]?.pattern, "ranking");
   assert.equal(chooseExamples("按月看华东净收入走势", examples)[0]?.pattern, "trend");
   assert.deepEqual(chooseExamples("收入", examples), []);
@@ -124,4 +138,105 @@ test("Milvus failure reports a sanitized degradation while retaining keyword res
   }, event => events.push(event));
   assert.deepEqual(result.chosen, [example]);
   assert.deepEqual(events, [{ kind: "degraded", stage: "retrieve", cause: "milvus_keyword_fallback" }]);
+});
+
+test("vector lookup filters finite cosine hits at the default or configured minimum", async (t) => {
+  const { createVectorExampleLookup } = await import("../src/infrastructure/search/few-shot-vectors.ts");
+  const previous = process.env.FEW_SHOT_MIN_SIMILARITY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FEW_SHOT_MIN_SIMILARITY;
+    else process.env.FEW_SHOT_MIN_SIMILARITY = previous;
+  });
+  const hits = [
+    { exampleId: "above", distance: 0.9 }, { exampleId: "equal", distance: 0.55 },
+    { exampleId: "below", distance: 0.549 }, { exampleId: "invalid", distance: Infinity },
+    { exampleId: "nan", distance: NaN },
+  ];
+  const ids = hits.map(({ exampleId }) => exampleId);
+  const openIndex = async () => ({
+    collectionName: "test",
+    request: async () => hits,
+    embedder: { embed: async () => [1] },
+  });
+  delete process.env.FEW_SHOT_MIN_SIMILARITY;
+  assert.deepEqual(await createVectorExampleLookup(undefined, openIndex)("sample", ids), ["above", "equal"]);
+  process.env.FEW_SHOT_MIN_SIMILARITY = "0.9";
+  assert.deepEqual(await createVectorExampleLookup(undefined, openIndex)("sample", ids), ["above"]);
+  for (const invalid of ["", " ", "NaN", "Infinity", "-0.1", "1.01"]) {
+    process.env.FEW_SHOT_MIN_SIMILARITY = invalid;
+    assert.throws(() => createVectorExampleLookup(), /FEW_SHOT_MIN_SIMILARITY/u);
+  }
+});
+
+test("index build waits for a newly loaded collection to return its stored vector", async () => {
+  const { buildExampleIndex } = await import("../src/infrastructure/search/few-shot-vectors.ts");
+  let searches = 0;
+  const result = await buildExampleIndex(async () => ({
+    collectionName: "fresh_examples",
+    dimensions: 2,
+    embedder: { embed: async () => [1, 0] },
+    async request(operation, body) {
+      switch (operation) {
+        case "collections/has": return { has: false };
+        case "collections/create":
+        case "collections/load": return {};
+        case "entities/upsert": return { upsertCount: body.data.length };
+        case "entities/search":
+          return ++searches === 1 ? [] : [{ exampleId: "north-october-gross-total", distance: 1 }];
+        default: assert.fail("Unexpected Milvus operation: " + operation);
+      }
+    },
+  }));
+  assert.deepEqual(result, { collectionName: "fresh_examples", count: 12 });
+});
+
+test("all saved example rows reconcile with the seeded sales schema and SQL", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { checkExampleEvidence, exampleAnswerStatements } = await import("../scripts/verification/stage3-mysql.mjs");
+  const { default: examples } = await import("../config/sales-exemplars.json", { with: { type: "json" } });
+  const readSql = (name) => readFile(new URL("../db/mysql/" + name, import.meta.url), "utf8");
+  const [schema, seed] = await Promise.all([readSql("002-business.sql"), readSql("003-demo.sql")]);
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("ATTACH DATABASE ':memory:' AS sales");
+    // This fixture compares local civil times. The seed, filter bounds and month grouping use the same fixed +08:00 offset.
+    db.function("CONVERT_TZ", (value, from, to) => {
+      assert.ok((from === "+08:00" && to === "+00:00") || (from === "+00:00" && to === "+08:00"));
+      return value.length === 10 ? value + " 00:00:00" : value;
+    });
+    db.function("DATE_FORMAT", (value, format) => {
+      assert.equal(format, "%Y-%m-01T00:00:00.000");
+      return value.slice(0, 7) + "-01T00:00:00.000";
+    });
+    for (const [statement] of schema.matchAll(/^CREATE TABLE sales\.[^;]+;/gmu)) {
+      db.exec(statement.replace(/REFERENCES sales\./gu, "REFERENCES ").replace(/, INDEX\(region_id,order_date\)/gu, ""));
+    }
+    for (const [statement] of seed.matchAll(/^INSERT INTO sales\.[\s\S]+?(?=ON DUPLICATE KEY UPDATE)/gmu)) {
+      db.exec(statement);
+    }
+    const answers = Object.fromEntries(Object.entries(exampleAnswerStatements).map(([id, sql]) => [id, {
+      sql,
+      rows: db.prepare(sql).all().map(row => Object.fromEntries(Object.entries(row).map(([key, value]) =>
+        [key, typeof value === "number" ? String(value) : value]))),
+    }]));
+    assert.equal(checkExampleEvidence(examples, answers).length, 15);
+  } finally {
+    db.close();
+  }
+});
+
+test("Cube discount formula returns null at zero gross and rounds the aggregate percentage", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const yaml = await readFile(new URL("../cube/model/cubes/sales_items.yml", import.meta.url), "utf8");
+  const formula = /- name: discount_rate\s+[^\n]+\s+[^\n]+\s+sql: "([^"]+)"/u.exec(yaml)?.[1];
+  assert.ok(formula, "missing Cube discount_rate SQL");
+  const sql = formula.replaceAll("{gross_revenue}", "gross").replaceAll("{net_revenue}", "net");
+  const db = new DatabaseSync(":memory:");
+  try {
+    const compute = db.prepare("SELECT " + sql + " AS rate FROM (SELECT ? AS gross, ? AS net)");
+    assert.equal(compute.get(0, 0).rate, null);
+    assert.equal(compute.get(305, 290).rate, 4.92);
+  } finally {
+    db.close();
+  }
 });

@@ -92,25 +92,57 @@ WHERE ${october} AND o.region_id = 'east'`;
   return readAnswers({ all: total, keyboard: total + " AND i.product_id = 'p01'" });
 }
 
-function grossTotal(region) {
-  return `SELECT ${amount} AS gross_revenue
+const discountRate = "ROUND(100.0 * SUM(i.discount_amount) / NULLIF(SUM(i.quantity * i.unit_price), 0), 2)";
+
+function exampleTotal(metric, expression, region, dateFilter = october) {
+  return `SELECT ${expression} AS ${metric}
 ${sales}
-WHERE ${october} AND o.region_id = '${region}'`;
+WHERE ${dateFilter} AND o.region_id = '${region}'`;
 }
 
-export function mysqlExampleAnswers() {
-  return readAnswers({
-    "north-october-gross-total:1": grossTotal("north"),
-    "north-october-net-month:1": `SELECT ${month} AS order_date,
-  ${net} AS net_revenue
+function exampleTrend(metric, expression, region, dateFilter) {
+  return `SELECT ${month} AS order_date, ${expression} AS ${metric}
 ${sales}
-WHERE ${october} AND o.region_id = 'north'
+WHERE ${dateFilter} AND o.region_id = '${region}'
 GROUP BY ${month}
-ORDER BY ${month} ASC`,
-    "south-october-product-ranking:1": topProducts("'south'", 3),
-    "south-to-east-october-gross-comparison:1": grossTotal("south"),
-    "south-to-east-october-gross-comparison:2": grossTotal("east"),
-  });
+ORDER BY ${month} ASC`;
+}
+
+function exampleRanking(metric, expression, region, limit) {
+  return `SELECT p.product_id AS "product.id", p.product_name AS "product.name", ${expression} AS ${metric}
+${sales}
+JOIN sales.products p USING (product_id)
+WHERE ${october} AND o.region_id = '${region}'
+GROUP BY p.product_id, p.product_name
+ORDER BY ${expression} DESC, p.product_id ASC
+LIMIT ${limit}`;
+}
+
+const november = `o.order_date >= CONVERT_TZ('2026-11-01', '+08:00', '+00:00')
+AND o.order_date < CONVERT_TZ('2026-12-01', '+08:00', '+00:00')`;
+const autumn = `o.order_date >= CONVERT_TZ('2026-10-01', '+08:00', '+00:00')
+AND o.order_date < CONVERT_TZ('2026-12-01', '+08:00', '+00:00')`;
+
+export const exampleAnswerStatements = {
+  "north-october-gross-total:1": exampleTotal("gross_revenue", amount, "north"),
+  "north-october-net-month:1": exampleTrend("net_revenue", net, "north", october),
+  "south-october-product-ranking:1": topProducts("'south'", 3),
+  "south-to-east-october-gross-comparison:1": exampleTotal("gross_revenue", amount, "south"),
+  "south-to-east-october-gross-comparison:2": exampleTotal("gross_revenue", amount, "east"),
+  "east-autumn-gross-trend:1": exampleTrend("gross_revenue", amount, "east", autumn),
+  "east-november-net-total:1": exampleTotal("net_revenue", net, "east", november),
+  "north-october-net-product-ranking:1": exampleRanking("net_revenue", net, "north", 2),
+  "north-to-south-october-net-comparison:1": exampleTotal("net_revenue", net, "north"),
+  "north-to-south-october-net-comparison:2": exampleTotal("net_revenue", net, "south"),
+  "east-october-discount-total:1": exampleTotal("discount_rate", discountRate, "east"),
+  "east-autumn-discount-trend:1": exampleTrend("discount_rate", discountRate, "east", autumn),
+  "south-october-discount-product-ranking:1": exampleRanking("discount_rate", discountRate, "south", 3),
+  "north-to-east-october-discount-comparison:1": exampleTotal("discount_rate", discountRate, "north"),
+  "north-to-east-october-discount-comparison:2": exampleTotal("discount_rate", discountRate, "east"),
+};
+
+export function mysqlExampleAnswers() {
+  return readAnswers(exampleAnswerStatements);
 }
 
 export function exactAmount(value) {
@@ -130,7 +162,7 @@ export function checkExampleEvidence(examples, answers) {
       assert.deepEqual(Object.keys(row).sort(), [...columns].sort(), "Few-shot 示例的 SQL 列不匹配：" + key);
     }
     const normalizeRows = (matrix) => matrix.map((row) => row.map((value, position) =>
-      ["gross_revenue", "net_revenue"].includes(columns[position]) ? exactAmount(value) : value));
+      ["gross_revenue", "net_revenue", "discount_rate"].includes(columns[position]) ? exactAmount(value) : value));
     const actualRows = answer.rows.map((row) => columns.map((column) => row[column]));
     assert.deepEqual(normalizeRows(actualRows), normalizeRows(rows), "Few-shot 示例的 SQL 结果不匹配：" + key);
     return { key, sql: answer.sql, columns, expectedRows: rows, actualRows };

@@ -174,13 +174,49 @@ async function run() {
     assert.equal(singleRes.truncated, false);
     assert.ok(singleRes.time.start && singleRes.time.endExclusive);
 
-    // 3.2 result-table-truncated.sse
+    // 3.2 result-table-truncated.sse (bar chartHint)
     const tableEvts = await askAndParse(baseUrl, sessionId, '按商品查看上月销售额排行');
     assert.equal(tableEvts.at(-1).type, 'done');
     const tableRes = tableEvts.find((e) => e.type === 'result');
     assert.equal(tableRes.truncated, true);
     assert.ok(tableRes.rows.some((r) => r.promo_tag === null));
     assert.ok(tableRes.productLabel);
+    assert.deepEqual(tableRes.chartHint, {
+      type: 'bar',
+      xKey: 'product_name',
+      yKey: 'sales_amount',
+      seriesLabel: '销售额（含税）',
+    });
+
+    // 3.2b result-trend-line.sse (line chartHint + monthly ISO timestamps)
+    const trendEvts = await askAndParse(baseUrl, sessionId, '按月查看销售额趋势');
+    assert.equal(trendEvts.at(-1).type, 'done');
+    const trendRes = trendEvts.find((e) => e.type === 'result');
+    assert.ok(trendRes);
+    assert.ok(Array.isArray(trendRes.rows) && trendRes.rows.length >= 2);
+    assert.match(trendRes.rows[0].order_date, /^\d{4}-\d{2}-01T00:00:00\.000$/);
+    assert.equal(typeof trendRes.rows[0].gross_revenue, 'string');
+    assert.deepEqual(trendRes.chartHint, {
+      type: 'line',
+      xKey: 'order_date',
+      yKey: 'gross_revenue',
+      seriesLabel: '销售总额',
+    });
+
+    // 3.2c discount rate bar chart route (with % unit & null row safety)
+    const discountEvts = await askAndParse(baseUrl, sessionId, '按区域查看 2026 年 10 月折扣率');
+    assert.equal(discountEvts.at(-1).type, 'done');
+    const discountRes = discountEvts.find((e) => e.type === 'result');
+    assert.ok(discountRes);
+    assert.equal(discountRes.metric.id, 'discount_rate');
+    assert.equal(discountRes.metric.unit, '%');
+    assert.ok(discountRes.rows.some((r) => r.discount_rate === null));
+    assert.deepEqual(discountRes.chartHint, {
+      type: 'bar',
+      xKey: 'region.name',
+      yKey: 'discount_rate',
+      seriesLabel: '折扣率',
+    });
 
     // 3.3 result-two-step.sse
     const twoStepEvts = await askAndParse(baseUrl, sessionId, '找出销售额最高的区域并看其商品排名');
@@ -226,7 +262,7 @@ async function run() {
     assert.ok(degEvts.some((e) => e.type === 'progress' && e.degraded === true && e.stage === 'retrieve'));
     assert.ok(degEvts.some((e) => e.type === 'result'));
 
-    // 3.7 result-legacy.sse (zero §5 optional fields)
+    // 3.7 result-legacy.sse (zero §5 optional fields, strictly no chartHint)
     const legacyEvts = await askAndParse(baseUrl, sessionId, '旧版兼容测试');
     assert.equal(legacyEvts.at(-1).type, 'done');
     for (const p of legacyEvts.filter((e) => e.type === 'progress')) {
@@ -237,7 +273,8 @@ async function run() {
     assert.equal('cubeQuery' in legacyRes, false);
     assert.equal('steps' in legacyRes, false);
     assert.equal('productLabel' in legacyRes, false);
-    results.push('PASS: All 6+1 SSE fixtures + clarification follow-up + query confirm verified');
+    assert.equal('chartHint' in legacyRes, false);
+    results.push('PASS: All SSE fixtures (incl. bar/line chartHint, discount_rate & legacy without chartHint) verified');
 
     // 4. Cancel -> immediate re-ask returns 409 -> retry after 300ms succeeds
     const abortCtrl = new AbortController();
@@ -286,6 +323,7 @@ async function run() {
       { name: '93%', re: /93%/ },
       { name: '已验证准确率', re: /已验证准确率/ },
       { name: 'localStorage', re: /localstorage/i },
+      { name: 'External CDN script/link', re: /<(?:script|link)\b[^>]+https?:\/\//i },
     ];
 
     for (const file of publicFiles) {
@@ -298,7 +336,13 @@ async function run() {
         );
       }
     }
-    results.push('PASS: Frontend public/ contains strictly 3 files and zero forbidden strings (SQL/93%/已验证准确率/localStorage)');
+
+    const appJsContent = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
+    assert.ok(
+      appJsContent.includes("http://www.w3.org/2000/svg") && appJsContent.includes('createElementNS'),
+      'public/app.js must render charts using native SVG DOM (createElementNS)'
+    );
+    results.push('PASS: Frontend public/ contains strictly 3 files, native SVG DOM, zero CDN & zero forbidden strings');
 
     for (const line of results) {
       console.log(line);

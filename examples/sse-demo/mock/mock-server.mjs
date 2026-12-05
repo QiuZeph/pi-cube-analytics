@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 极简 SSE 问数演示 Mock 服务（仅使用 Node 内置模块，无第三方依赖）
- * 严格遵循 docs/text2sql_api_contract.md v1.0
+ * 严格遵循 docs/text2sql_api_contract.md v1.1
  *
  * 所有返回数值与业务文案均为 mock 占位数据，非真实查询结果。
  */
@@ -146,6 +146,80 @@ function buildClarificationFollowupFrames(choice) {
         order: { 'Sales.orderDate': 'asc' },
         limit: 100,
       },
+      chartHint: {
+        type: 'line',
+        xKey: 'month',
+        yKey: 'amount',
+        seriesLabel: cfg.title,
+      },
+    }),
+    makeEventFrame('done', {}),
+  ];
+}
+
+function buildDiscountRateFrames() {
+  return [
+    makeEventFrame('progress', {
+      stage: 'plan',
+      message: '正在处理问数请求。',
+    }),
+    makeEventFrame('progress', {
+      stage: 'compile',
+      message: '正在生成折扣率语义层查询计划。',
+    }),
+    makeEventFrame('progress', {
+      stage: 'execute',
+      message: '正在处理查询条件与数据。',
+    }),
+    makeEventFrame('result', {
+      message: '已按区域汇总 2026 年 10 月折扣率（无销售额区域返回空值）。（mock 占位数据，非真实查询结果）',
+      columns: [
+        { key: 'region.name', title: '区域' },
+        { key: 'discount_rate', title: '折扣率（%）' },
+      ],
+      rows: [
+        { 'region.name': '华东区', discount_rate: '4.92' },
+        { 'region.name': '华北区', discount_rate: '6.15' },
+        { 'region.name': '华南区', discount_rate: '3.80' },
+        { 'region.name': '西南区', discount_rate: null },
+      ],
+      metric: {
+        id: 'discount_rate',
+        title: '折扣率',
+        definition: '（销售总额 - 净收入）占销售总额的百分比；销售总额为 0 时返回空值。（mock 占位口径）',
+        unit: '%',
+      },
+      time: { start: '2026-10-01', endExclusive: '2026-11-01' },
+      scope: {
+        metric: 'discount_rate',
+        groupBy: ['region'],
+        time: { start: '2026-10-01', endExclusive: '2026-11-01' },
+        sort: { field: 'discount_rate', direction: 'desc' },
+        limit: 100,
+      },
+      requestId: 'mock-req-discount-20261205-009',
+      catalogVersion: 'mock-v2026.12.0',
+      timezone: 'Asia/Shanghai',
+      regionLabel: '全部区域',
+      truncated: false,
+      cubeQuery: {
+        measures: ['sales_discount.discount_rate'],
+        dimensions: ['sales_discount.region_name'],
+        timeDimensions: [
+          {
+            dimension: 'sales_discount.order_date',
+            dateRange: ['2026-10-01', '2026-10-31'],
+          },
+        ],
+        order: { 'sales_discount.discount_rate': 'desc' },
+        limit: 100,
+      },
+      chartHint: {
+        type: 'bar',
+        xKey: 'region.name',
+        yKey: 'discount_rate',
+        seriesLabel: '折扣率',
+      },
     }),
     makeEventFrame('done', {}),
   ];
@@ -239,6 +313,19 @@ function selectResponsePlan(session, question) {
   if (trimmed.includes('澄清') || lower.includes('clarif') || trimmed.includes('收入')) {
     session.pendingClarification = 'metric';
     return { frames: loadFixtureFrames('clarification-metric.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
+  }
+
+  if (
+    trimmed.includes('趋势') ||
+    lower.includes('trend') ||
+    trimmed.includes('按月') ||
+    lower.includes('monthly')
+  ) {
+    return { frames: loadFixtureFrames('result-trend-line.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
+  }
+
+  if (trimmed.includes('折扣率') || trimmed.includes('优惠率') || lower.includes('discount')) {
+    return { frames: buildDiscountRateFrames(), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
 
   if (

@@ -19,3 +19,13 @@ views:
         includes: [region_name]
       - join_path: sales_items.sales_products
         includes: [product_id, product_name]
+  - name: sales_discount
+    cubes:
+      - join_path: sales_items
+        includes: [discount_rate]
+      - join_path: sales_items.sales_orders
+        includes: [order_date, region_id]
+      - join_path: sales_items.sales_orders.sales_regions
+        includes: [region_name]
+      - join_path: sales_items.sales_products
+        includes: [product_id, product_name]
