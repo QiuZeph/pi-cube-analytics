@@ -15,6 +15,7 @@ const timeInput = Type.Union([
   Type.Object({ year: Type.String({ pattern: "^\\d{4}$" }),
     basis: Type.Optional(Type.Union([Type.Literal("calendar"), Type.Literal("fiscal")])) }, { additionalProperties: false }),
   Type.Object({ start: date, endExclusive: date }, { additionalProperties: false }),
+  Type.Object({ start: date, endInclusive: date }, { additionalProperties: false }),
 ]);
 const queryFields = {
   mode: Type.Union([Type.Literal("new"), Type.Literal("followup")]),
@@ -286,7 +287,7 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
   pi.registerTool({
     name: "cube_query",
     label: "执行问数",
-    description: "提交业务查询条件。新题用 new，追问用 followup，省略的字段继承，null 清除。月份用 YYYY-MM 或 last，日期结束端不包含。按下单时间分组时提供 granularity。",
+    description: "提交业务查询条件。新题用 new，追问用 followup，省略的字段继承，null 清除。月份用 YYYY-MM 或 last；自然日期明确包含结束日用 start+endInclusive，明确不包含结束日用 start+endExclusive，两字段互斥；截止时间含义不明确时先用 cube_ask 澄清。按下单时间分组时提供 granularity。",
     parameters: sales
       ? Type.Union([Type.Object(salesQueryFields, { additionalProperties: false }), salesPlan])
       : Type.Object(queryFields, { additionalProperties: false }),

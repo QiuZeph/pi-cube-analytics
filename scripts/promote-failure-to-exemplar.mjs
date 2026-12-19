@@ -28,6 +28,7 @@ const correctionSchema = z.strictObject({
     time: z.union([
       z.strictObject({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/u) }),
       z.strictObject({ start: z.iso.date(), endExclusive: z.iso.date() }),
+      z.strictObject({ start: z.iso.date(), endInclusive: z.iso.date() }),
     ]),
     granularity: z.literal("month").optional(),
     sort: z.strictObject({ field: z.union([metric, dimension]), direction: z.enum(["asc", "desc"]) }).optional(),

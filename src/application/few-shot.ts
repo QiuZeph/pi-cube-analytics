@@ -8,7 +8,7 @@ type ExampleQuery = {
   metric?: ExampleMetric;
   groupBy?: readonly ("product" | "region" | "order_date")[];
   region?: "east" | "south" | "north";
-  time?: { month: string } | { start: string; endExclusive: string };
+  time?: { month: string } | { start: string; endExclusive: string } | { start: string; endInclusive: string };
   granularity?: "month";
   sort?: { field: ExampleMetric | "order_date"; direction: "asc" | "desc" };
   limit?: number;

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createAnalyticsSession } from "../src/adapters/pi/sdk-session.ts";
 import { businessReader } from "./verification/mysql.ts";
-import { caseDigest, loadSalesCases, referenceSql, scoreTurn, selectCases, summarize } from "./evaluation/sales.mjs";
+import { caseDigest, loadSalesCases, referenceLowestRegionSql, referenceSql, scoreTurn, selectCases, summarize } from "./evaluation/sales.mjs";
 
 const { values } = parseArgs({ options: {
   live: { type: "boolean" }, suite: { type: "string", default: "benchmark" }, strict: { type: "boolean" },
@@ -28,13 +28,16 @@ async function readReference() {
       if (expect.type !== "result") continue;
       const sql = referenceSql(item, expect, "mysql");
       const [rows] = await db.query(sql);
-      references.push({key: item.id + ":" + index, sql, rows});
+      const lowestRegion = expect.lowestRegion
+        ? (await db.query(referenceLowestRegionSql(item, expect)))[0]?.[0]?.region_id ?? null
+        : undefined;
+      references.push({key: item.id + ":" + index, sql, rows, ...(lowestRegion !== undefined ? { lowestRegion } : {})});
     }
     return references;
   } finally { await db.end(); }
 }
 const references = await readReference();
-const answers = new Map(references.map((item) => [item.key, item.rows]));
+const answers = new Map(references.map((item) => [item.key, item]));
 const report = { version: 1, runId, live: !!values.live, suite: values.suite, fixedNow,
   ...(values.live ? { provider: "deepseek", model } : {}), references, arms: [] };
 if (values.live) {
@@ -69,7 +72,8 @@ if (values.live) {
               if (Number.isFinite(value)) usage[key] = (usage[key] ?? 0) + value;
             }
           }
-          const score = scoreTurn(expect, output, answers.get(item.id + ":" + index));
+          const reference = answers.get(item.id + ":" + index);
+          const score = scoreTurn(expect, output, reference?.rows, reference?.lowestRegion ? { lowestRegion: reference.lowestRegion } : undefined);
           const outsideScope = output?.type === "result" && (
             output.scope.region && !item.regions.includes(output.scope.region) || output.rows.some((row) =>
               typeof row["region.id"] === "string" && !item.regions.includes(row["region.id"])));

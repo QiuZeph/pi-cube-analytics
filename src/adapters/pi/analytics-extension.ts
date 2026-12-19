@@ -30,7 +30,7 @@ const salesInstructions = [
   "用户提供商品名称时在草稿的 product 字段保留原词，口径确认后由程序检索和处理同名候选。用户直接提供商品 ID 时用 productId。追问改查全部商品时传 productId=null。",
   "按区域 ID 排序用 sort={field:region,direction:asc 或 desc}。口径澄清时必须把原问题的排序和行数限制也写进草稿。",
   cliRegionInstructions,
-  "上个月使用 time={month:last}，上个季度用 time={quarter:last}。指定年份用 time={year:YYYY}，用户明确自然年或财年时分别加 basis=calendar 或 basis=fiscal。日期区间的 endExclusive 不包含当天。按销售额排名使用对应指标倒序和用户给的 limit。",
+  "上个月使用 time={month:last}，上个季度用 time={quarter:last}。指定年份用 time={year:YYYY}，用户明确自然年或财年时分别加 basis=calendar 或 basis=fiscal。自然日期明确包含结束日时使用 time={start:YYYY-MM-DD,endInclusive:YYYY-MM-DD}（如“10 月 1 日至 11 月 1 日”传 endInclusive=2026-11-01）；明确不含结束日时使用 time={start:YYYY-MM-DD,endExclusive:YYYY-MM-DD}（如“11 月 1 日之前”传 endExclusive=2026-11-01）；两字段互斥。若截止时间是否包含当天含义不明确，先用 cube_ask(field=time) 澄清。按销售额排名使用对应指标倒序和用户给的 limit。",
   "销售查询必须提供日期，追问可沿用已确认的日期。缺少日期时提交当前草稿，让程序要求用户补充 YYYY-MM。",
   "用户先从全部区域找销售最低区域，再找该区域商品排名时，只调用一次 cube_query，参数为 {plan:{kind:lowest_region_products,metric,time,limit}}。程序用上一步的结果决定区域。明确列出要比较的区域时也使用该计划，程序校验原问题的区域范围。",
   "用户确认指标后调用 cube_query 恢复原草稿。利润、毛利润、净利润属于单独指标，当前目录未开放。用户问利润时先用 cube_search 搜索利润，不用销售额或净收入代替。其他未知指标也先按原词搜索。",

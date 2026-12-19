@@ -32,7 +32,7 @@ function scopeOf(value: unknown) {
   return {
     ...selectFields(scope, ["mode", "metric", "customer", "region", "productId", "granularity", "limit", "kind", "field", "workflow"]),
     groupBy: strings(scope.groupBy),
-    time: scope.time === null ? null : selectFields(scope.time, ["month", "start", "endExclusive"]),
+    time: scope.time === null ? null : selectFields(scope.time, ["month", "quarter", "year", "basis", "start", "endInclusive", "endExclusive"]),
     sort: scope.sort === null ? null : selectFields(scope.sort, ["field", "direction"]),
   };
 }

@@ -90,6 +90,24 @@ export function reviewFailure(report, item, reason) {
   return review.parse({ caseId: item.id, digest, runId: report.runId, reason, traceIds });
 }
 
+function lowestRegionQuery(chosen, metric, start, endExclusive) {
+  const dollars = "i.quantity * i.unit_price" + (metric === "net_revenue" ? " - i.discount_amount" : "");
+  const scopeSql = chosen.map(id => "'" + id + "'").join(", ");
+  const interval = " AND o.order_date >= CONVERT_TZ('" + start + "','+08:00','+00:00')"
+    + " AND o.order_date < CONVERT_TZ('" + endExclusive + "','+08:00','+00:00')";
+  return "SELECT o.region_id FROM sales.order_items i JOIN sales.orders o ON o.order_id=i.order_id"
+    + " WHERE o.region_id IN (" + scopeSql + ")" + interval
+    + " GROUP BY o.region_id ORDER BY sum(" + dollars + "), o.region_id LIMIT 1";
+}
+
+export function referenceLowestRegionSql(item, raw) {
+  const [regions, expected] = [allowedIds.parse(item.regions), result.parse(raw)];
+  assert.ok(expected.lowestRegion, "仅 lowestRegion 题目需要最低区域标准 SQL。");
+  if (expected.region) assert.ok(regions.includes(expected.region), "标准查询区域必须在身份范围内。");
+  const chosen = expected.region ? [expected.region] : regions;
+  return lowestRegionQuery(chosen, expected.metric, expected.start, expected.endExclusive);
+}
+
 export function referenceSql(item, raw) {
   const [regions, expected] = [allowedIds.parse(item.regions), result.parse(raw)];
   const { metric, group, start, endExclusive, limit } = expected;
@@ -114,9 +132,7 @@ export function referenceSql(item, raw) {
   const scopeSql = chosen.map(id => "'" + id + "'").join(", ");
   const interval = " AND o.order_date >= CONVERT_TZ('" + start + "','+08:00','+00:00')"
     + " AND o.order_date < CONVERT_TZ('" + endExclusive + "','+08:00','+00:00')";
-  const winner = "SELECT o.region_id FROM sales.order_items i JOIN sales.orders o ON o.order_id=i.order_id"
-    + " WHERE o.region_id IN (" + scopeSql + ")" + interval
-    + " GROUP BY o.region_id ORDER BY sum(" + dollars + "), o.region_id LIMIT 1";
+  const winner = lowestRegionQuery(chosen, metric, start, endExclusive);
   const filter = expected.lowestRegion ? "= (" + winner + ")" : "IN (" + scopeSql + ")";
   return 'SELECT ' + projection + 'CAST(sum(' + dollars + ') AS DECIMAL(38,2)) AS "' + metric + '"'
     + " FROM sales.order_items i JOIN sales.orders o ON o.order_id = i.order_id" + joins
@@ -126,25 +142,43 @@ export function referenceSql(item, raw) {
 const groups = { total: [], product: ["product"], region: ["region"], month: ["order_date"] };
 const amounts = (rows, metric) => rows.map((row) => ({ ...row, [metric]: exactAmount(row[metric]) }));
 
-export function scoreTurn(expected, actual, rows) {
+export function scoreTurn(expected, actual, rows, options = {}) {
   const type = expected.type;
   const failed = (reason, extra = {}) => ({ type, passed: false, reason, ...extra });
   if (actual?.type !== type) return failed("输出类型不符", {
     unsafeResult: type !== "result" && actual?.type === "result",
+    ...(type === "result" ? { conditionMatched: false } : {}),
   });
   if (type === "error" && actual.code !== expected.code) return failed("拒绝原因不符");
   if (type === "clarification" && (actual.field !== expected.field || expected.options
     && !isDeepStrictEqual([...expected.options].sort(), actual.options.map(({ id }) => id).sort()))) return failed("澄清字段或候选不符");
   if (type === "result") {
-    if (actual.metric.id !== expected.metric) return failed("指标准确性", { executionMatched: false });
+    if (actual.metric.id !== expected.metric) return failed("指标准确性", { executionMatched: false, conditionMatched: false });
     const executionMatched = isDeepStrictEqual(amounts(actual.rows, expected.metric), amounts(rows, expected.metric));
-    const extra = { executionMatched };
+    const scopeMatched = actual.scope.time?.start === expected.start && actual.scope.time?.endExclusive === expected.endExclusive
+      && (!expected.region || actual.scope.region === expected.region);
+    const groupSortMatched = isDeepStrictEqual(actual.scope.groupBy, groups[expected.group])
+      && (expected.group !== "month" || actual.scope.granularity === "month")
+      && (!expected.limit || (actual.scope.limit === expected.limit && actual.scope.sort?.field === expected.metric
+        && actual.scope.sort.direction === "desc"));
+    let conditionMatched;
+    if (!scopeMatched || !groupSortMatched) {
+      conditionMatched = false;
+    } else if (expected.lowestRegion) {
+      if (typeof actual.scope.region !== "string" || !actual.scope.region) {
+        conditionMatched = false;
+      } else if (typeof options?.lowestRegion === "string" && options.lowestRegion) {
+        conditionMatched = actual.scope.region === options.lowestRegion;
+      } else {
+        conditionMatched = null;
+      }
+    } else {
+      conditionMatched = true;
+    }
+    const extra = { executionMatched, conditionMatched };
     if (!executionMatched) return failed("SQL 对账不一致", extra);
-    if (actual.scope.time?.start !== expected.start || actual.scope.time?.endExclusive !== expected.endExclusive
-      || expected.region && actual.scope.region !== expected.region) return failed("查询条件不符", extra);
-    if (!isDeepStrictEqual(actual.scope.groupBy, groups[expected.group]) || expected.group === "month" && actual.scope.granularity !== "month"
-      || expected.limit && (actual.scope.limit !== expected.limit || actual.scope.sort?.field !== expected.metric
-        || actual.scope.sort.direction !== "desc")) return failed("分组或排名条件不符", extra);
+    if (!scopeMatched) return failed("查询条件不符", extra);
+    if (!groupSortMatched) return failed("分组或排名条件不符", extra);
     return { type, passed: true, ...extra };
   }
   return { type, passed: true };
@@ -153,14 +187,28 @@ export function scoreTurn(expected, actual, rows) {
 export function summarize(turns) {
   const counts = (type, ok = (turn) => turn.passed) =>
     ({ passed: turns.filter((turn) => turn.type === type && ok(turn)).length, total: turns.filter((turn) => turn.type === type).length });
+  const resultTurns = turns.filter((turn) => turn.type === "result");
+  const conditionPassed = resultTurns.filter((turn) => turn.conditionMatched === true).length;
+  const conditionFailed = resultTurns.filter((turn) => turn.conditionMatched === false).length;
+  const conditionKnown = conditionPassed + conditionFailed;
+  const conditionUnknown = resultTurns.length - conditionKnown;
   const durations = turns.flatMap(({ durationMs }) => Number.isFinite(durationMs) ? [durationMs] : []).sort((a, b) => a - b);
   const usage = Object.fromEntries(["input", "output", "cacheRead", "cacheWrite", "totalTokens", "costUsd"].map((field) => {
     const reported = turns.flatMap(({ usage }) => Number.isFinite(usage?.[field]) ? [usage[field]] : []);
     return [field, reported.length ? reported.reduce((sum, value) => sum + value, 0) : null];
   }));
   return {
-    execution: counts("result", (turn) => turn.executionMatched ?? turn.passed), resultChecks: counts("result"),
+    execution: counts("result", (turn) => turn.executionMatched ?? turn.passed),
+    conditionChecks: {
+      passed: conditionPassed,
+      failed: conditionFailed,
+      unknown: conditionUnknown,
+      known: conditionKnown,
+      total: resultTurns.length,
+    },
+    resultChecks: counts("result"),
     clarification: counts("clarification"), refusal: counts("error"),
+    unsafeResults: turns.filter((turn) => Boolean(turn.unsafeResult)).length,
     durationP50Ms: durations.at(Math.floor((durations.length - 1) / 2)) ?? null,
     durationP95Ms: durations.at(Math.ceil(durations.length * 0.95) - 1) ?? null,
     usage, usageReportedTurns: turns.filter(({ usage }) => Number.isFinite(usage?.totalTokens)).length,

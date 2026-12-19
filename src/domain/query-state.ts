@@ -1,6 +1,8 @@
 export type DateRange = { start: string; endExclusive: string };
+export type ExclusiveDateRange = { start: string; endExclusive: string; endInclusive?: never };
+export type InclusiveDateRange = { start: string; endInclusive: string; endExclusive?: never };
 export type YearCalendar = "calendar" | "fiscal";
-export type TimeInput = DateRange | { month: string } | { quarter: "last" }
+export type TimeInput = ExclusiveDateRange | InclusiveDateRange | { month: string } | { quarter: "last" }
   | { year: string; basis?: YearCalendar };
 export type Sort = { field: string; direction: "asc" | "desc" };
 export type QueryPatch = {
@@ -78,7 +80,18 @@ function isDate(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function addCalendarDay(value: string): string | undefined {
+  if (!isDate(value)) return undefined;
+  const date = new Date(value + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + 1);
+  const next = date.toISOString().slice(0, 10);
+  return isDate(next) ? next : undefined;
+}
+
 export function resolveRange(time: TimeInput, now: Date, timezone: string, fiscalYearStartMonth?: number): DateRange {
+  if (!time || typeof time !== "object") {
+    throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，并提供 endInclusive 或 endExclusive", "time");
+  }
   if ("year" in time) {
     if (!/^\d{4}$/u.test(time.year) || time.year >= "9999") throw new QueryError("INVALID_INPUT", "年份请使用 YYYY", "time");
     const month = time.basis === "fiscal" ? fiscalYearStartMonth : 1;
@@ -106,8 +119,29 @@ export function resolveRange(time: TimeInput, now: Date, timezone: string, fisca
     date.setUTCMonth(date.getUTCMonth() + 1);
     return { start, endExclusive: date.toISOString().slice(0, 10) };
   }
-  if (!isDate(time.start) || !isDate(time.endExclusive) || time.start >= time.endExclusive) {
-    throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期要晚于开始日期", "time");
+  const raw = time as Record<string, unknown>;
+  const hasInclusive = raw.endInclusive !== undefined;
+  const hasExclusive = raw.endExclusive !== undefined;
+  if (hasInclusive && hasExclusive) {
+    throw new QueryError("INVALID_INPUT", "endInclusive 与 endExclusive 互斥，请仅提供其中一个", "time");
   }
-  return { start: time.start, endExclusive: time.endExclusive };
+  if (hasInclusive) {
+    if (typeof raw.start !== "string" || typeof raw.endInclusive !== "string"
+      || !isDate(raw.start) || !isDate(raw.endInclusive) || raw.start > raw.endInclusive) {
+      throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期不能早于开始日期", "time");
+    }
+    const endExclusive = addCalendarDay(raw.endInclusive);
+    if (!endExclusive) {
+      throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期超出可表示范围", "time");
+    }
+    return { start: raw.start, endExclusive };
+  }
+  if (hasExclusive) {
+    if (typeof raw.start !== "string" || typeof raw.endExclusive !== "string"
+      || !isDate(raw.start) || !isDate(raw.endExclusive) || raw.start >= raw.endExclusive) {
+      throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，结束日期要晚于开始日期", "time");
+    }
+    return { start: raw.start, endExclusive: raw.endExclusive };
+  }
+  throw new QueryError("INVALID_INPUT", "日期需为有效的 YYYY-MM-DD，并提供 endInclusive 或 endExclusive", "time");
 }

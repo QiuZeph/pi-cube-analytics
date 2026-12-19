@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { AnalyticsCatalog, DimensionValue, Metric } from "../domain/analytics-catalog.ts";
 import {
   maxRows, maxSalesDays, normalize, QueryAborted, QueryError, resolveRange, salesTurnTimeoutMs,
-  type QueryPatch, type QueryState, type RepairField, type SalesPlan, type ServerCancellation,
-  type YearCalendar,
+  type DateRange, type QueryPatch, type QueryState, type RepairField, type SalesPlan, type ServerCancellation,
+  type TimeInput, type YearCalendar,
 } from "../domain/query-state.ts";
 import type { AnalyticsData, AnalyticsTable, QueryReceipt, RequestOptions } from "./analytics-data.ts";
 import type { FailureDetails, FailureStage } from "./runtime-events.ts";
@@ -186,6 +186,40 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
     return id ? regions.find((region) => region.id === id)?.label : allowedRegions ? "授权区域" : undefined;
   }
 
+  function parseTimeReply(text: string): DateRange | undefined {
+    const value = normalize(text);
+    const tryResolve = (input: TimeInput): DateRange | undefined => {
+      try {
+        return resolveRange(input, now(), catalog.timezone);
+      } catch (error) {
+        if (error instanceof QueryError) return undefined;
+        throw error;
+      }
+    };
+    const month = value.match(/^(\d{4})(?:-(\d{1,2})|\s*年\s*(\d{1,2})\s*月?)$/u);
+    if (month) {
+      const m = month[2] ?? month[3];
+      return tryResolve({ month: month[1] + "-" + m.padStart(2, "0") });
+    }
+    const iso = value.match(
+      /^(?:从|自)?\s*(\d{4}-\d{2}-\d{2})(?:\s*(?:到|至|~|—|–|——)\s*|\s+-\s+)(\d{4}-\d{2}-\d{2})\s*(?:(之前|前|不含(?:末日|结束日|当天)?|\(不含(?:末日|结束日|当天)?\))|(?:(?:含|包含)(?:末日|结束日|当天)?|\((?:含|包含)(?:末日|结束日|当天)?\)|期间))?$/u,
+    );
+    if (iso) {
+      const [, start, end, exclusive] = iso;
+      return tryResolve(exclusive ? { start, endExclusive: end } : { start, endInclusive: end });
+    }
+    const zh = value.match(
+      /^(?:从|自)?\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]\s*(?:到|至|~|—|–|——|-)\s*(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]\s*(?:(之前|前|不含(?:末日|结束日|当天)?|\(不含(?:末日|结束日|当天)?\))|(?:(?:含|包含)(?:末日|结束日|当天)?|\((?:含|包含)(?:末日|结束日|当天)?\)|期间))?$/u,
+    );
+    if (zh) {
+      const [, startYear, startMonth, startDay, endYear, endMonth, endDay, exclusive] = zh;
+      const start = startYear + "-" + startMonth.padStart(2, "0") + "-" + startDay.padStart(2, "0");
+      const end = (endYear ?? startYear) + "-" + endMonth.padStart(2, "0") + "-" + endDay.padStart(2, "0");
+      return tryResolve(exclusive ? { start, endExclusive: end } : { start, endInclusive: end });
+    }
+    return undefined;
+  }
+
   function beginTurn(text: string) {
     turn = { text, requests: 0, errors: 0, startedAt: performance.now() };
     if (/^(取消|算了|停止|停止查询)$/u.test(normalize(text))) {
@@ -242,10 +276,11 @@ export function createAnalytics({ catalog, accessTags, identity, now, data, look
         state = { ...state, pending: undefined };
       }
     } else if (field === "time" && !options.length && pending.draft) {
-      const date = normalize(text).match(/^(\d{4})[年-](\d{1,2})月?$/u);
-      if (date) {
-        turn.resumed = { ...pending.draft, time: { month: date[1] + "-" + date[2].padStart(2, "0") } };
+      const time = parseTimeReply(text);
+      if (time) {
+        turn.resumed = { ...pending.draft, time };
         turn.confirmedMetric = turn.resumed.metric;
+        turn.confirmedYearCalendar = pending.confirmedYearCalendar;
         turn.originalQuestion = pending.originalQuestion;
         turn.verifyScope = pending.verifyScope;
         state = { ...state, pending: undefined };

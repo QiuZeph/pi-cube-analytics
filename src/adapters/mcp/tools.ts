@@ -22,6 +22,7 @@ const time = z.union([
   z.strictObject({ quarter: z.literal("last") }),
   z.strictObject({ year: z.string().regex(/^\d{4}$/u), basis: z.enum(["calendar", "fiscal"]).optional() }),
   z.strictObject({ start: date, endExclusive: date }),
+  z.strictObject({ start: date, endInclusive: date }),
 ]);
 const queryInput = z.strictObject({
   metric: text,
@@ -71,7 +72,7 @@ export function createSalesMcp(createApp: () => Analytics | Promise<Analytics>, 
     complete("cube_dimensions", await (await createApp()).search(term, kind, metric, signalFor(signal))));
 
   if (canUse("cube_query")) server.registerTool("cube_query", {
-    description: "执行一条完整的销售查询。time.endExclusive 不包含结束日，金额以字符串返回。",
+    description: "执行一条完整的销售查询。日期区间支持 time.endInclusive（包含结束日，由服务端转换为半开区间）或 time.endExclusive（不包含结束日），两字段互斥；金额以字符串返回。",
     inputSchema: queryInput,
     annotations: readOnly,
   }, async (input, { signal, _meta }) => {
