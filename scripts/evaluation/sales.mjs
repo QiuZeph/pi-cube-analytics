@@ -1,15 +1,16 @@
+import { auditTurn, auditSummary } from "./turn-audit.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { exactAmount } from "../verification/stage3-mysql.mjs";
+import { exactAmount, discountRate } from "../verification/stage3-mysql.mjs";
 
 const region = z.enum(["east", "north", "south"]);
 const date = z.iso.date();
 const caseId = z.string().regex(/^[a-z][a-z0-9-]{1,79}$/u);
 const result = z.strictObject({
-  type: z.literal("result"), metric: z.enum(["gross_revenue", "net_revenue"]),
+  type: z.literal("result"), metric: z.enum(["gross_revenue", "net_revenue", "discount_rate"]),
   group: z.enum(["total", "region", "month", "product"]),
   lowestRegion: z.literal(true).optional(), start: date, endExclusive: date, region: region.optional(), limit: z.int().min(1).max(100).optional(),
 }).refine(({ start, endExclusive, group, limit }) =>
@@ -32,6 +33,20 @@ const allowedIds = z.array(region).min(1);
 const root = new URL("../../evaluation/", import.meta.url);
 export const reviewsDirectory = new URL("reviewed/", root);
 export const caseDigest = (item) => createHash("sha256").update(JSON.stringify(item)).digest("hex");
+
+export async function loadDemoCases() {
+  const read = async path => JSON.parse(await readFile(new URL(path, root), "utf8"));
+  const demo = cases.parse(await read("sales-demo.json"));
+  const key = text => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const known = new Set([...(await read("sales-cases.json")), ...(await read("sales-regressions.json")),
+    ...(await read("../config/sales-exemplars.json"))].flatMap(item => item.turns.map(turn => key(turn.question))));
+  assert.equal(new Set(demo.map(item => item.id)).size, demo.length);
+  for (const { turns } of demo) for (const { question } of turns) {
+    assert.ok(!known.has(key(question)), "开发题与已有题目或示例重复");
+    known.add(key(question));
+  }
+  return demo;
+}
 
 export async function loadSalesCases() {
   const read = async (url) => JSON.parse(await readFile(url, "utf8"));
@@ -90,14 +105,19 @@ export function reviewFailure(report, item, reason) {
   return review.parse({ caseId: item.id, digest, runId: report.runId, reason, traceIds });
 }
 
+function metricExpression(metric) {
+  if (metric === "discount_rate") return discountRate;
+  return "sum(i.quantity * i.unit_price" + (metric === "net_revenue" ? " - i.discount_amount" : "") + ")";
+}
+
 function lowestRegionQuery(chosen, metric, start, endExclusive) {
-  const dollars = "i.quantity * i.unit_price" + (metric === "net_revenue" ? " - i.discount_amount" : "");
+  const expression = metricExpression(metric);
   const scopeSql = chosen.map(id => "'" + id + "'").join(", ");
   const interval = " AND o.order_date >= CONVERT_TZ('" + start + "','+08:00','+00:00')"
     + " AND o.order_date < CONVERT_TZ('" + endExclusive + "','+08:00','+00:00')";
   return "SELECT o.region_id FROM sales.order_items i JOIN sales.orders o ON o.order_id=i.order_id"
     + " WHERE o.region_id IN (" + scopeSql + ")" + interval
-    + " GROUP BY o.region_id ORDER BY sum(" + dollars + "), o.region_id LIMIT 1";
+    + " GROUP BY o.region_id ORDER BY " + expression + ", o.region_id LIMIT 1";
 }
 
 export function referenceLowestRegionSql(item, raw) {
@@ -113,7 +133,7 @@ export function referenceSql(item, raw) {
   const { metric, group, start, endExclusive, limit } = expected;
   if (expected.region) assert.ok(regions.includes(expected.region), "标准查询区域必须在身份范围内。");
   const chosen = expected.region ? [expected.region] : regions;
-  const dollars = "i.quantity * i.unit_price" + (metric === "net_revenue" ? " - i.discount_amount" : "");
+  const expression = metricExpression(metric);
   const bucket = "DATE_FORMAT(CONVERT_TZ(o.order_date,'+00:00','+08:00'),'%Y-%m-01T00:00:00.000')";
   const projection = {
     total: "", region: 'r.region_id AS "region.id", r.region_name AS "region.name", ',
@@ -126,7 +146,7 @@ export function referenceSql(item, raw) {
   }[group];
   const order = {
     total: "", region: " GROUP BY r.region_id, r.region_name ORDER BY r.region_id",
-    product: " GROUP BY p.product_id, p.product_name ORDER BY sum(" + dollars + ") DESC, p.product_id LIMIT " + (limit ?? 1),
+    product: " GROUP BY p.product_id, p.product_name ORDER BY " + expression + " DESC, p.product_id LIMIT " + (limit ?? 1),
     month: " GROUP BY " + bucket + " ORDER BY " + bucket,
   }[group];
   const scopeSql = chosen.map(id => "'" + id + "'").join(", ");
@@ -134,7 +154,7 @@ export function referenceSql(item, raw) {
     + " AND o.order_date < CONVERT_TZ('" + endExclusive + "','+08:00','+00:00')";
   const winner = lowestRegionQuery(chosen, metric, start, endExclusive);
   const filter = expected.lowestRegion ? "= (" + winner + ")" : "IN (" + scopeSql + ")";
-  return 'SELECT ' + projection + 'CAST(sum(' + dollars + ') AS DECIMAL(38,2)) AS "' + metric + '"'
+  return 'SELECT ' + projection + 'CAST(' + expression + ' AS DECIMAL(38,2)) AS "' + metric + '"'
     + " FROM sales.order_items i JOIN sales.orders o ON o.order_id = i.order_id" + joins
     + " WHERE o.region_id " + filter + interval + order;
 }
@@ -143,6 +163,10 @@ const groups = { total: [], product: ["product"], region: ["region"], month: ["o
 const amounts = (rows, metric) => rows.map((row) => ({ ...row, [metric]: exactAmount(row[metric]) }));
 
 export function scoreTurn(expected, actual, rows, options = {}) {
+  return auditTurn(expected, actual, legacyScore(expected, actual, rows, options), options);
+}
+
+function legacyScore(expected, actual, rows, options) {
   const type = expected.type;
   const failed = (reason, extra = {}) => ({ type, passed: false, reason, ...extra });
   if (actual?.type !== type) return failed("输出类型不符", {
@@ -198,6 +222,7 @@ export function summarize(turns) {
     return [field, reported.length ? reported.reduce((sum, value) => sum + value, 0) : null];
   }));
   return {
+    ...auditSummary(turns),
     execution: counts("result", (turn) => turn.executionMatched ?? turn.passed),
     conditionChecks: {
       passed: conditionPassed,

@@ -7,7 +7,8 @@ import type { QueryReceipt } from "../../application/analytics-data.ts";
 
 const toolNames = new Set(["cube_search", "cube_ask", "cube_query"]);
 type Candidate = { id: string; label?: string; title?: string };
-type TraceContext = { originalQuestion?: string; authorizedCandidates?: readonly Candidate[]; fewShotIds?: readonly string[]; fewShotRecalledIds?: readonly string[]; fewShotMode?: string; fewShotSource?: string };
+type SelectionTrace = { fewShotStrategy?: string; fewShotK?: number; fewShotSelectedIds?: readonly string[]; fewShotDecision?: string };
+type TraceContext = SelectionTrace & { originalQuestion?: string; authorizedCandidates?: readonly Candidate[]; fewShotIds?: readonly string[]; fewShotRecalledIds?: readonly string[]; fewShotMode?: string; fewShotSource?: string };
 type LoggedQuery = Omit<QueryReceipt, "scope"> & { scope: ReturnType<typeof scopeOf> };
 type Fields = Record<string, unknown>;
 
@@ -31,7 +32,7 @@ function scopeOf(value: unknown) {
   const scope = fields(value);
   return {
     ...selectFields(scope, ["mode", "metric", "customer", "region", "productId", "granularity", "limit", "kind", "field", "workflow"]),
-    groupBy: strings(scope.groupBy),
+    groupBy: strings(scope.groupBy), regionIds: strings(scope.regionIds),
     time: scope.time === null ? null : selectFields(scope.time, ["month", "quarter", "year", "basis", "start", "endInclusive", "endExclusive"]),
     sort: scope.sort === null ? null : selectFields(scope.sort, ["field", "direction"]),
   };
@@ -82,6 +83,7 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
       traceId: randomUUID(), timestamp: new Date().toISOString(), started: performance.now(),
       catalogVersion: typeof catalogVersion === "function" ? catalogVersion() : catalogVersion, question, originalQuestion: question,
       authorizedCandidates: [] as Candidate[], fewShotIds: [] as string[], fewShotRecalledIds: [] as string[], fewShotMode: undefined as string | undefined, fewShotSource: undefined as string | undefined,
+      selection: {} as SelectionTrace,
       runtimeEvents: [] as RuntimeEvent[], outcome: undefined as "result" | "clarification" | "error" | "cancelled" | undefined,
       queries: [] as LoggedQuery[], tools: [] as Fields[], modelTurns: [] as Fields[],
       turnIndex: undefined as number | undefined,
@@ -138,7 +140,7 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
     const { started, scopeByCallId: _scopes, turnIndex: _turnIndex, ...trace } = current;
     current = undefined;
     const record = {
-      ...trace, aborted, durationMs: performance.now() - started, queryCount: trace.queries.length,
+      ...trace, catalogVersion: typeof catalogVersion === "function" ? catalogVersion() : catalogVersion, aborted, durationMs: performance.now() - started, queryCount: trace.queries.length,
       requestIds: [...new Set(trace.queries.map(({ requestId }) => requestId))],
     };
     await mkdir(dirname(logPath), { recursive: true });
@@ -149,8 +151,9 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
     recordRuntimeEvent(event: RuntimeEvent) {
       current?.runtimeEvents.push(event);
     },
-    setContext({ originalQuestion, authorizedCandidates, fewShotIds, fewShotRecalledIds, fewShotMode, fewShotSource }: TraceContext) {
+    setContext({ originalQuestion, authorizedCandidates, fewShotIds, fewShotRecalledIds, fewShotMode, fewShotSource, ...selection }: TraceContext) {
       if (!current) return;
+      Object.assign(current.selection, selection);
       if (originalQuestion !== undefined) current.originalQuestion = originalQuestion;
       if (authorizedCandidates) current.authorizedCandidates = candidatesOf(authorizedCandidates) ?? [];
       if (fewShotIds) current.fewShotIds = [...new Set([...current.fewShotIds, ...fewShotIds])];

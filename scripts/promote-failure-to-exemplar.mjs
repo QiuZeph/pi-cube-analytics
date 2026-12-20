@@ -7,7 +7,10 @@ import catalogConfig from "../config/catalog.sales.zh-CN.json" with { type: "jso
 import { createAnalytics } from "../src/application/analytics.ts";
 import { chooseExamples } from "../src/application/few-shot.ts";
 import { createCubeAnalytics } from "../src/infrastructure/cube/analytics-data.ts";
-import { caseDigest, loadSalesCases, reviewsDirectory } from "./evaluation/sales.mjs";
+import { createHash } from "node:crypto";
+import { businessReader } from "./verification/mysql.ts";
+import { checkExampleEvidence } from "./verification/stage3-mysql.mjs";
+import { caseDigest, loadSalesCases, referenceSql, reviewsDirectory } from "./evaluation/sales.mjs";
 
 const shortText = z.string().trim().min(1).max(120);
 const question = z.string().trim().min(1).max(500);
@@ -89,13 +92,62 @@ export async function buildPromotion(cases, examples, review, rawCorrection) {
   };
   assert.ok(examples.every(({ id }) => id !== example.id), "示例 ID 重复。");
   assert.equal(chooseExamples(question, [example]).length, 1, "示例关键词无法召回本问题。");
-  const nearest = cases.holdout.flatMap(({ id, turns }) => turns.map(({ question }) => ({
-    id, question, keywordMatches: [...new Set(keywords.map(questionKey))]
-      .filter(keyword => keyword && questionKey(question).includes(keyword)).length,
-  }))).toSorted((a, b) => b.keywordMatches - a.keywordMatches || a.id.localeCompare(b.id, "en"))[0];
   const original = examples.filter(item => !item.source);
   const promoted = [...examples.filter(item => item.source), example].sort((a, b) => a.id.localeCompare(b.id, "en"));
-  return { updated: [...original, ...promoted], example, nearest };
+  return { updated: [...original, ...promoted], example, state: result.state, regions: source.regions };
+}
+
+const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+// Only the write path needs MySQL. Reject shapes without an independent SQL oracle.
+export async function verifyPromotion({ example, state, regions }, db) {
+  assert.ok(example.turns.length === 1 && example.turns[0].query.mode === "new",
+    "仅支持单轮新查询示例的独立 SQL 对账。");
+  assert.ok(state.time && !state.productId && !state.customer && !state.regionIds && state.groupBy.length <= 1,
+    "该筛选或组合分组缺少独立 SQL，不能提升。");
+  const group = state.groupBy[0] === "order_date" ? "month" : state.groupBy[0] ?? "total";
+  const { metric, region, limit, sort } = state;
+  if (group === "product") assert.ok(sort?.field === metric && sort.direction === "desc", "商品榜需按指标倒序。");
+  if (group === "region" || group === "month") {
+    const dimension = group === "region" ? "region" : "order_date";
+    assert.ok(sort?.field === dimension && sort.direction === "asc", "分组对账需要显式按维度正序。");
+    if (group === "month") assert.equal(state.granularity, "month");
+  }
+  const { start, endExclusive } = state.time;
+  const sql = referenceSql({ regions }, { type: "result", metric, group, start, endExclusive, region,
+    ...(group === "product" && { limit }) });
+  const [rows] = await db.query(sql);
+  const actualRows = rows.slice(0, limit);
+  assert.ok(actualRows.length && actualRows.some(row => row[metric] != null), "无有效金额可核实。");
+  const key = example.id + ":1";
+  checkExampleEvidence([example], { [key]: { sql, rows: actualRows } });
+  return { queryDigest: digest({ state, regions }), sqlDigest: digest(sql), resultDigest: digest(actualRows),
+    fixtureDigest: digest(await readFile(new URL("../db/mysql/003-demo.sql", import.meta.url), "utf8")),
+    checkedAt: new Date().toISOString() };
+}
+
+export async function promoteToFile({ targetPath, cases, review, correction, db }) {
+  const temporary = typeof targetPath === "string"
+    ? targetPath + ".promoting"
+    : new URL("sales-exemplars.json.promoting", targetPath);
+  const handle = await open(temporary, "wx");
+  let closed = false;
+  let renamed = false;
+  try {
+    const examples = JSON.parse(await readFile(targetPath, "utf8"));
+    const promotion = await buildPromotion(cases, examples, review, correction);
+    const { updated, example } = promotion;
+    example.source.verification = await verifyPromotion(promotion, db);
+    await handle.writeFile(JSON.stringify(updated, null, 2) + "\n");
+    await handle.close();
+    closed = true;
+    await rename(temporary, targetPath);
+    renamed = true;
+    return { promoted: example.id, exactDuplicateCount: 0, verification: example.source.verification };
+  } finally {
+    if (!closed) await handle.close();
+    if (!renamed) await unlink(temporary);
+  }
 }
 
 async function main() {
@@ -106,24 +158,15 @@ async function main() {
   assert.equal(resolve(reviewPath), fileURLToPath(new URL(caseId + ".json", reviewsDirectory)), "审核文件必须位于 evaluation/reviewed/。");
   const read = async (path) => JSON.parse(await readFile(path, "utf8"));
   const target = new URL("../config/sales-exemplars.json", import.meta.url);
-  const temporary = new URL("sales-exemplars.json.promoting", target);
-  const handle = await open(temporary, "wx");
-  let renamed = false;
+  const [cases, review, correction] = await Promise.all([
+    loadSalesCases(), read(reviewPath), read(correctionPath),
+  ]);
+  assert.equal(review.caseId, caseId, "审核文件名须匹配源题 ID。");
+  const db = businessReader();
   try {
-    const [cases, examples, review, correction] = await Promise.all([
-      loadSalesCases(), read(target), read(reviewPath), read(correctionPath),
-    ]);
-    assert.equal(review.caseId, caseId, "审核文件名须匹配源题 ID。");
-    const { updated, example, nearest } = await buildPromotion(cases, examples, review, correction);
-    await handle.writeFile(JSON.stringify(updated, null, 2) + "\n");
-    await handle.close();
-    await rename(temporary, target);
-    renamed = true;
-    console.log(JSON.stringify({ promoted: example.id, holdoutNearestByKeyword: nearest }));
-  } finally {
-    await handle.close();
-    if (!renamed) await unlink(temporary);
-  }
+    const output = await promoteToFile({ targetPath: target, cases, review, correction, db });
+    console.log(JSON.stringify(output));
+  } finally { await db.end(); }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

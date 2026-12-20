@@ -240,3 +240,26 @@ test("Cube discount formula returns null at zero gross and rounds the aggregate 
     db.close();
   }
 });
+
+test("query shape is opt-in and precedes pattern and K truncation across recall paths", async () => {
+  const library = (await import("../config/sales-exemplars.json", { with: { type: "json" } })).default;
+  for (const metric of ["gross_revenue", "net_revenue"]) {
+    const candidates = library.filter(e => e.turns[0].query.metric === metric);
+    for (const examples of [candidates, candidates.toReversed()]) {
+      for (const [question, pattern] of [["按月汇总趋势", "trend"], ["商品排名前四", "ranking"],
+        ["换到华东", "comparison"], ["合计多少", "filter"], ["最低区域的商品前五", undefined]]) {
+        for (const mode of ["keyword", "vector", "fallback"]) {
+          const result = await retrieveExamples(mode === "keyword" ? mode : "vector", question, examples, async (_, ids) => {
+            if (mode === "fallback") throw Error();
+            return ["outside", ...ids, ...ids];
+          }, undefined, "compatible");
+          assert.equal(result.chosen[0]?.pattern, pattern, metric + "/" + mode + "/" + question);
+          assert.ok(!result.recalled.includes("outside"));
+        }
+      }
+    }
+  }
+  const empty = await retrieveExamples("vector", "按月趋势", library, async () => [], undefined, "compatible");
+  assert.deepEqual(empty.chosen, []);
+  assert.equal(empty.source, "vector");
+});

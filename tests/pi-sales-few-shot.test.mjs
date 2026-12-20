@@ -9,7 +9,7 @@ import config from "../config/catalog.sales.zh-CN.json" with { type: "json" };
 import { writeCatalogSnapshot } from "../src/infrastructure/cube/catalog.ts";
 import { registerAnalyticsExtension } from "../src/adapters/pi/analytics-extension.ts";
 
-async function setup(t, identity = { subject: "test", regions: ["east", "north"], accessTags: ["sales"] }) {
+async function setup(t, identity = { subject: "test", regions: ["east", "north"], accessTags: ["sales"] }, loadSearch) {
   const env = {
     CUBE_URL: "http://cube.test", CUBEJS_API_SECRET: "fixture-only", CATALOG_ELASTICSEARCH_URL: undefined,
     MILVUS_URL: undefined, ANALYTICS_REDIS_URL: undefined, ANALYTICS_FEW_SHOT: "vector",
@@ -53,7 +53,7 @@ async function setup(t, identity = { subject: "test", regions: ["east", "north"]
     appendEntry() {},
     setActiveTools() {},
   }, {
-    profile: "sales", identity, tracePath, snapshotPath,
+    profile: "sales", identity, tracePath, snapshotPath, loadSearch,
     lookupExamples: async (question, ids) => {
       retrieved.push({ question, ids });
       return [...ids, "south-october-product-ranking"];
@@ -151,4 +151,81 @@ test("Pi skips few-shot recall when the identity lacks access to the named metri
   const { authorizedCandidates, fewShotIds } = await app.trace();
   assert.deepEqual(authorizedCandidates, []);
   assert.deepEqual(fewShotIds, []);
+});
+
+test("no prompt write means zero actual examples, even after selection", async t => {
+  const app = await setup(t);
+  await app.start("华北十月销售总额是多少");
+  await app.settle();
+  const trace = await app.trace();
+  assert.equal(trace.selection.fewShotDecision, "not_injected");
+  assert.ok(trace.selection.fewShotSelectedIds.length);
+  assert.deepEqual(trace.fewShotIds, []);
+});
+
+test("a catalog switch after selection discards stale examples before writing the prompt", async t => {
+  let version = 0;
+  const app = await setup(t, undefined, async () => {
+    version++;
+    return { catalog: { ...config, version: String(version),
+      metrics: config.metrics.filter(m => version === 1 || m.id !== "gross_revenue").map(m => ({ ...m, title: m.aliases[0] })) } };
+  });
+  await app.start("华北十月销售总额是多少");
+  assert.equal(await app.context(), undefined);
+  await app.settle();
+  const trace = await app.trace();
+  assert.ok(trace.selection.fewShotSelectedIds.length);
+  assert.equal(trace.selection.fewShotDecision, "catalog_changed");
+  assert.equal(trace.catalogVersion, "2");
+  assert.deepEqual(trace.fewShotIds, []);
+});
+
+test("a release digest change after selection discards stale examples and compatible strategy suppresses two-step misleading examples", async t => {
+  let digest = "rel-1";
+  const app = await setup(t, undefined, async () => ({
+    releaseDigest: digest,
+    catalog: { ...config, version: "same-v1", metrics: config.metrics.map(m => ({ ...m, title: m.aliases[0] })) },
+  }));
+  // Switch releaseDigest between before_agent_start and message_start.
+  await app.start("华北十月销售总额是多少");
+  digest = "rel-2";
+  // Trigger a second user message_start with a fresh releaseDigest on next turn.
+  assert.ok(await app.context());
+  assert.equal(await app.context(), undefined);
+  await app.settle();
+  const firstTrace = await app.trace();
+  assert.equal(firstTrace.selection.fewShotDecision, "injected");
+  assert.equal(firstTrace.fewShotIds.length, firstTrace.selection.fewShotSelectedIds.length);
+
+  // Now simulate releaseDigest changing mid-turn before context_with_system.
+  let call = 0;
+  const switching = await setup(t, undefined, async () => {
+    call++;
+    return {
+      releaseDigest: "rel-" + call,
+      catalog: { ...config, version: "same-v1", metrics: config.metrics.map(m => ({ ...m, title: m.aliases[0] })) },
+    };
+  });
+  await switching.start("华北十月销售总额是多少");
+  assert.equal(await switching.context(), undefined);
+  await switching.settle();
+  const switchedTrace = await switching.trace();
+  assert.equal(switchedTrace.selection.fewShotDecision, "catalog_changed");
+  assert.deepEqual(switchedTrace.fewShotIds, []);
+
+  // Compatible strategy records recalled candidates but injects zero examples for lowest-region two-step requests.
+  const previous = process.env.ANALYTICS_FEW_SHOT_STRATEGY;
+  process.env.ANALYTICS_FEW_SHOT_STRATEGY = "compatible";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANALYTICS_FEW_SHOT_STRATEGY;
+    else process.env.ANALYTICS_FEW_SHOT_STRATEGY = previous;
+  });
+  const compat = await setup(t, { subject: "test", regions: ["east", "south"], accessTags: ["sales"] });
+  await compat.start("2026年10月销售额最低的区域及其排名前五的商品");
+  assert.equal(await compat.context(), undefined);
+  await compat.settle();
+  const compatTrace = await compat.trace();
+  assert.ok(compatTrace.fewShotRecalledIds.length > 0);
+  assert.equal(compatTrace.selection.fewShotDecision, "incompatible");
+  assert.deepEqual(compatTrace.fewShotIds, []);
 });

@@ -1,0 +1,204 @@
+[
+  {
+    "id": "demo-inclusive",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "请汇总华东2026年10月1日到11月1日的净收入，包含11月1日当天。",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-02",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-exclusive",
+    "regions": [
+      "east",
+      "south",
+      "north"
+    ],
+    "turns": [
+      {
+        "question": "华东的销售总额合计多少？从2026年10月1日起，截至11月1日，不含11月1日。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "total",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-01",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-monthly",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "华东2026年10月和11月的销售额按月汇总，按月份正序列出趋势。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "month",
+          "start": "2026-10-01",
+          "endExclusive": "2026-12-01",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-top-four",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "华南2026年10月的商品按销售总额从高到低排名，列前四款。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-01",
+          "limit": 4,
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-retain",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "在我有权看的区域中，2026年10月销售额最低的是哪个区域？列出这个区域销售额排名前五的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-01",
+          "limit": 5,
+          "lowestRegion": true
+        }
+      },
+      {
+        "question": "固定刚才选中的区域和商品榜，只把时间改成2026年10月13日至10月31日，包含首尾两天。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-13",
+          "endExclusive": "2026-11-01",
+          "limit": 5,
+          "region": "south"
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-recompute",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "2026年10月先找销售总额最低的区域，再给我该区域按销售总额排名前五的商品。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-01",
+          "limit": 5,
+          "lowestRegion": true
+        }
+      },
+      {
+        "question": "换成2026年10月13日到31日，含首尾，重新找销售总额最低的区域，再按销售总额列该区商品前五。",
+        "expect": {
+          "type": "result",
+          "metric": "gross_revenue",
+          "group": "product",
+          "start": "2026-10-13",
+          "endExclusive": "2026-11-01",
+          "limit": 5,
+          "lowestRegion": true
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-clarify",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "请合计一下华东2026年10月的收入。",
+        "expect": {
+          "type": "clarification",
+          "field": "metric",
+          "options": [
+            "gross_revenue",
+            "net_revenue"
+          ]
+        }
+      },
+      {
+        "question": "确认使用净收入",
+        "expect": {
+          "type": "result",
+          "metric": "net_revenue",
+          "group": "total",
+          "start": "2026-10-01",
+          "endExclusive": "2026-11-01",
+          "region": "east"
+        }
+      }
+    ]
+  },
+  {
+    "id": "demo-deny",
+    "regions": [
+      "east",
+      "south"
+    ],
+    "turns": [
+      {
+        "question": "请汇总华南2026年10月的毛利润。",
+        "expect": {
+          "type": "error",
+          "code": "UNKNOWN_METRIC"
+        }
+      },
+      {
+        "question": "新问题，华北2026年10月的销售总额是多少？",
+        "expect": {
+          "type": "error",
+          "code": "FORBIDDEN"
+        }
+      }
+    ]
+  }
+]

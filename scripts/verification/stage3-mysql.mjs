@@ -92,7 +92,7 @@ WHERE ${october} AND o.region_id = 'east'`;
   return readAnswers({ all: total, keyboard: total + " AND i.product_id = 'p01'" });
 }
 
-const discountRate = "ROUND(100.0 * SUM(i.discount_amount) / NULLIF(SUM(i.quantity * i.unit_price), 0), 2)";
+export const discountRate = "ROUND(100.0 * SUM(i.discount_amount) / NULLIF(SUM(i.quantity * i.unit_price), 0), 2)";
 
 function exampleTotal(metric, expression, region, dateFilter = october) {
   return `SELECT ${expression} AS ${metric}

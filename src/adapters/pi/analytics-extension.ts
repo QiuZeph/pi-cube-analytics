@@ -11,7 +11,7 @@ import type { Degradation, RecordRuntimeEvent } from "../../application/runtime-
 import type { AnalyticsIdentity } from "../../application/access-scope.ts";
 import { createAnalytics, mentionsRegion, type ErrorResult } from "../../application/analytics.ts";
 import { canAccess, mentionedMetrics, metricCandidate } from "../../application/catalog-search.ts";
-import { fewShotMode, retrieveExamples, type Example, type VectorExampleLookup } from "../../application/few-shot.ts";
+import { exampleStrategy, fewShotMode, retrieveExamples, type Example, type VectorExampleLookup } from "../../application/few-shot.ts";
 import { createVectorExampleLookup } from "../../infrastructure/search/few-shot-vectors.ts";
 import { createCubeAnalytics } from "../../infrastructure/cube/analytics-data.ts";
 import { catalogProfile } from "../../infrastructure/cube/catalog-profile.ts";
@@ -33,6 +33,7 @@ const salesInstructions = [
   "上个月使用 time={month:last}，上个季度用 time={quarter:last}。指定年份用 time={year:YYYY}，用户明确自然年或财年时分别加 basis=calendar 或 basis=fiscal。自然日期明确包含结束日时使用 time={start:YYYY-MM-DD,endInclusive:YYYY-MM-DD}（如“10 月 1 日至 11 月 1 日”传 endInclusive=2026-11-01）；明确不含结束日时使用 time={start:YYYY-MM-DD,endExclusive:YYYY-MM-DD}（如“11 月 1 日之前”传 endExclusive=2026-11-01）；两字段互斥。若截止时间是否包含当天含义不明确，先用 cube_ask(field=time) 澄清。按销售额排名使用对应指标倒序和用户给的 limit。",
   "销售查询必须提供日期，追问可沿用已确认的日期。缺少日期时提交当前草稿，让程序要求用户补充 YYYY-MM。",
   "用户先从全部区域找销售最低区域，再找该区域商品排名时，只调用一次 cube_query，参数为 {plan:{kind:lowest_region_products,metric,time,limit}}。程序用上一步的结果决定区域。明确列出要比较的区域时也使用该计划，程序校验原问题的区域范围。",
+  "上轮两步查询后，用户明确保持选定区域只换时间时，用 followup 只改时间。用户要求按新时间重新选最低区域再排名时，重新提交完整计划，不沿用旧区域。",
   "用户确认指标后调用 cube_query 恢复原草稿。利润、毛利润、净利润属于单独指标，当前目录未开放。用户问利润时先用 cube_search 搜索利润，不用销售额或净收入代替。其他未知指标也先按原词搜索。",
 ].join("\n");
 
@@ -41,6 +42,7 @@ type ExtensionOptions = {
   snapshotPath?: string;
   identity?: AnalyticsIdentity;
   tracePath?: string;
+  loadSearch?: typeof loadReleasedSearch;
   lookupExamples?: VectorExampleLookup;
   onDegraded?: (event: Degradation) => void;
   onLimit?: (outcome: ErrorResult) => void;
@@ -58,7 +60,8 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     tracing?.recordRuntimeEvent(event);
     if (event.kind === "degraded") options.onDegraded?.(event);
   };
-  let search = sales ? await loadReleasedSearch(client.meta, onRuntimeEvent) : {};
+  const loadSearch = options.loadSearch ?? loadReleasedSearch;
+  let search = sales ? await loadSearch(client.meta, onRuntimeEvent) : {};
   const snapshot = search.catalog ?? await readVerifiedCatalog(options.snapshotPath ?? snapshotPath, config, await client.meta());
   const execute = options.identity ? createLocalCubeClient(options.identity).load : client.load;
   const createData = (catalog: typeof snapshot) => createCubeAnalytics(catalog, sales
@@ -84,7 +87,7 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
   let activeAnalytics = createTurnAnalytics();
   if (sales && search.catalog) pi.on("message_start", async ({ message }) => {
     if (message.role !== "user") return;
-    const next = await loadReleasedSearch(client.meta, onRuntimeEvent);
+    const next = await loadSearch(client.meta, onRuntimeEvent);
     search = next;
     if (next.catalog && next.catalog.version !== data.catalog.version) {
       const previousState = activeAnalytics.getState();
@@ -107,12 +110,15 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
       + "。区域筛选使用用户提到的名称或授权 ID。追问用 mode=followup，仅提交变化字段。区域排名用 groupBy=[region]。")
       : salesInstructions;
     const mode = fewShotMode(process.env.ANALYTICS_FEW_SHOT);
+    const strategy = exampleStrategy(process.env.ANALYTICS_FEW_SHOT_STRATEGY);
     const maxExamples = Number(process.env.ANALYTICS_FEW_SHOT_K ?? 3);
     if (!Number.isSafeInteger(maxExamples) || maxExamples < 1 || maxExamples > 3) {
       throw new Error("ANALYTICS_FEW_SHOT_K 必须是 1 至 3 的整数。");
     }
     const lookup = options.lookupExamples ?? (mode === "vector" ? createVectorExampleLookup() : undefined);
     let chosen: Example[] = [];
+    const version = () => data.catalog.version + "/" + (search.releaseDigest ?? "");
+    let selectedVersion = "";
     pi.on("before_agent_start", async (event) => {
       chosen = [];
       if (event.messageType !== "user") return;
@@ -146,7 +152,8 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
         && !/利润|\bprofit\b/iu.test(queryText + "\n" + currentText)
         ? allowedExamples.filter(({ turns }) => turns.every(({ query }) => !query.metric || query.metric === metric))
         : [];
-      const selection = await retrieveExamples(mode, originalQuestion, eligible, lookup, onRuntimeEvent);
+      selectedVersion = version();
+      const selection = await retrieveExamples(mode, originalQuestion, eligible, lookup, onRuntimeEvent, strategy);
       chosen = selection.chosen.slice(0, maxExamples);
       salesTracing.setContext({
         originalQuestion,
@@ -154,7 +161,10 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
         fewShotMode: mode,
         fewShotRecalledIds: selection.recalled,
         fewShotSource: selection.source,
-        fewShotIds: chosen.map(({ id }) => id),
+        fewShotStrategy: strategy, fewShotK: maxExamples,
+        fewShotSelectedIds: chosen.map(({ id }) => id),
+        fewShotDecision: mode === "off" ? "off" : !eligible.length ? "ineligible" : !selection.recalled.length
+          ? "no_match" : !chosen.length ? "incompatible" : "not_injected",
       });
       event.systemPromptOptions.appendSystemPrompt = (event.systemPromptOptions.appendSystemPrompt ?? "")
         + "\n" + instructions;
@@ -162,8 +172,14 @@ export async function registerAnalyticsExtension(pi: ExtensionAPI, options: Exte
     pi.on("context_with_system", ({ messages }) => {
       const system = messages[0];
       if (system?.role !== "system" || !chosen.length) return;
+      if (version() !== selectedVersion) {
+        chosen = [];
+        salesTracing.setContext({ fewShotDecision: "catalog_changed" });
+        return;
+      }
       const examplesText = "\n业务查询示例仅用于参考 JSON 字段结构与参数类型。严禁照抄示例中的区域、时间、商品、排序方向或 limit，必须以当前用户问题及授权范围为准。遇到未开放指标或越权范围，严禁套用示例强行查询。\n" + JSON.stringify(chosen.map(({ turns }) =>
         turns.map(({ question, query }) => ({ question, query }))));
+      salesTracing.setContext({ fewShotIds: chosen.map(e => e.id), fewShotDecision: "injected" });
       chosen = [];
       return { messages: [{ ...system, sections: { ...system.sections, analyticsExamples: examplesText } }, ...messages.slice(1)] };
     });
