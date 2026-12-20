@@ -99,6 +99,8 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
   let usedTokens = 0;
   let budgetReached = false;
   let lastSearch: string | undefined;
+  let lastStopReason: string | undefined;
+  const interruptedStopReasons = new Set(["error", "aborted", "length"]);
   if (sales) {
     if (!Number.isSafeInteger(tokenBudget) || tokenBudget < 1) {
       throw new Error("ANALYTICS_TURN_TOKEN_BUDGET 必须为正整数");
@@ -115,7 +117,9 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
       timer = undefined;
     });
     pi.on("message_end", ({ message }, ctx) => {
-      if (message.role !== "assistant" || budgetReached) return;
+      if (message.role !== "assistant") return;
+      lastStopReason = message.stopReason;
+      if (budgetReached) return;
       const count = message.usage?.totalTokens;
       if (!Number.isSafeInteger(count) || count < 0) return;
       usedTokens += count;
@@ -124,6 +128,10 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
         onLimit?.(turnLimit("token_budget", "plan", "本轮已达到 Token 预算，请重新提问。"));
         ctx.abort();
       }
+    });
+  } else {
+    pi.on("message_end", ({ message }) => {
+      if (message.role === "assistant") lastStopReason = message.stopReason;
     });
   }
   function persist() {
@@ -166,10 +174,14 @@ export function registerAnalyticsTools(pi: ExtensionAPI, analytics: Analytics, s
     usedTokens = 0;
     budgetReached = false;
     lastSearch = undefined;
+    lastStopReason = undefined;
     toolCalls = 0;
     reminded = false;
   });
   pi.on("agent_before_settle", (event) => {
+    if ((event.outcome && event.outcome !== "completed") || (lastStopReason && interruptedStopReasons.has(lastStopReason))) {
+      return;
+    }
     if (!reminded && !budgetReached && lookedUpMetricForQuery && !analytics.needsMetricClarification()) {
       reminded = true;
       return {

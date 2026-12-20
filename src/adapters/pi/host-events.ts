@@ -7,6 +7,23 @@ type CatalogOption = { id: string; label?: string; title?: string };
 type Outcome = QueryOutcome | { kind: "candidates"; candidates: CatalogOption[] };
 type Result = Extract<Outcome, { kind: "result" }>;
 
+export type HostAuditStep = {
+  id: NonNullable<Result["steps"]>[number]["id"];
+  requestId: string;
+  dependsOn?: NonNullable<Result["steps"]>[number]["dependsOn"];
+};
+
+export type HostAuditEvidence = {
+  requestId: string;
+  catalogVersion: string;
+  steps?: HostAuditStep[];
+};
+
+export type HostErrorDetails = FailureDetails & {
+  incomplete?: boolean;
+  audit?: HostAuditEvidence;
+};
+
 export const maxSummaryLength = 1_000;
 
 const clarificationMessages = {
@@ -37,14 +54,29 @@ const errorMessages = new Map([
   ["UNKNOWN_METRIC", "目录中没有可查询的该指标。"],
 ]);
 
-export function hostError(code: string, { stage, cause, retryable, degraded }: FailureDetails = {}) {
-  const message = errorMessages.get(code);
+const incompleteCauseMessages: Record<string, string> = {
+  model_error: "模型服务异常，本轮问数未能完成，请重试。",
+  model_aborted: "本轮模型输出被中断，未能正常完成，请重试。",
+  model_length: "本轮模型输出达到长度上限被截断，未能正常完成，请重试。",
+  agent_aborted: "本轮会话被中断，未能正常完成，请重试。",
+  incomplete_turn: "本轮问数未正常结束，请重试。",
+  session_error: "问数执行异常中断，请重试。",
+};
+
+export function hostError(code: string, { stage, cause, retryable, degraded, incomplete, audit }: HostErrorDetails = {}) {
+  const known = errorMessages.get(code);
+  const resolvedCode = known ? code : "QUERY_FAILED";
+  const message = known
+    ?? (incomplete && cause ? incompleteCauseMessages[cause] : undefined)
+    ?? "问数未能完成，请重试。";
   return {
-    type: "error" as const, code: message ? code : "QUERY_FAILED", message: message ?? "问数未能完成，请重试。",
+    type: "error" as const, code: resolvedCode, message,
     ...(stage !== undefined ? { stage } : {}),
     ...(cause !== undefined ? { cause } : {}),
     ...(retryable !== undefined ? { retryable } : {}),
     ...(degraded !== undefined ? { degraded } : {}),
+    ...(incomplete !== undefined ? { incomplete } : {}),
+    ...(audit !== undefined ? { audit } : {}),
   };
 }
 
@@ -79,6 +111,24 @@ function stepsOf(result: Result) {
       region: { id: row["region.id"], label: row["region.name"] }, value: row[result.metric.id],
     };
   });
+}
+
+function auditStepsOf(result: Result): HostAuditStep[] | undefined {
+  return result.steps?.map(({ id, requestId, dependsOn }) => ({
+    id,
+    requestId,
+    ...(dependsOn !== undefined ? { dependsOn } : {}),
+  }));
+}
+
+export function auditEvidenceOf(outcome: Outcome | undefined): HostAuditEvidence | undefined {
+  if (outcome?.kind !== "result") return undefined;
+  const steps = auditStepsOf(outcome);
+  return {
+    requestId: outcome.requestId,
+    catalogVersion: outcome.catalogVersion,
+    ...(steps !== undefined ? { steps } : {}),
+  };
 }
 
 function resultSummary(result: Result, bufferedText: string) {

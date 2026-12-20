@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publishOutcome } from "../src/adapters/pi/host-events.ts";
+import { auditEvidenceOf, hostError, publishOutcome } from "../src/adapters/pi/host-events.ts";
 
 const result = {
   kind: "result", requestId: "58ca13a9-8d70-48ce-9300-2197d47f16b1", catalogVersion: "sales-v1",
@@ -40,6 +40,46 @@ test("两步结果暴露最低地区及依赖的可对账事实", () => {
     { id: "product_ranking", requestId: result.requestId, dependsOn: "lowest_region" },
   ]);
   assert.doesNotMatch(JSON.stringify(event), /private|measures/);
+});
+
+test("失败回执 auditEvidenceOf 仅保留请求、目录、步骤标识与依赖，不泄露区域名、数值或查询正文", () => {
+  assert.deepEqual(auditEvidenceOf(result), {
+    requestId: result.requestId,
+    catalogVersion: "sales-v1",
+  });
+
+  const twoStepResult = {
+    ...result,
+    steps: [
+      { id: "lowest_region", requestId: "first", rows: [{ "region.id": "east", "region.name": "华东", gross_revenue: "500.00", internal: "secret-row" }], query: result.query },
+      { id: "product_ranking", requestId: result.requestId, dependsOn: "lowest_region", rows: result.rows, query: result.query },
+    ],
+  };
+  const audit = auditEvidenceOf(twoStepResult);
+  assert.deepEqual(audit, {
+    requestId: result.requestId,
+    catalogVersion: "sales-v1",
+    steps: [
+      { id: "lowest_region", requestId: "first" },
+      { id: "product_ranking", requestId: result.requestId, dependsOn: "lowest_region" },
+    ],
+  });
+  for (const step of audit.steps) {
+    assert.ok(Object.keys(step).every((key) => ["id", "requestId", "dependsOn"].includes(key)));
+  }
+
+  const errEvent = hostError("QUERY_FAILED", {
+    stage: "plan", cause: "model_error", retryable: true, incomplete: true, audit,
+  });
+  const serialized = JSON.stringify(errEvent);
+  assert.doesNotMatch(serialized, /华东|500\.00|2400\.00|secret-row|private|raw_private_member|"region"|"label"|"value"|"rows"|"scope"/u);
+
+  // Non-result outcomes must not produce audit evidence
+  assert.equal(auditEvidenceOf(undefined), undefined);
+  assert.equal(auditEvidenceOf({ kind: "error", code: "FORBIDDEN", message: "denied" }), undefined);
+  assert.equal(auditEvidenceOf({ kind: "cancelled" }), undefined);
+  assert.equal(auditEvidenceOf({ kind: "candidates", candidates: [{ id: "gross_revenue", title: "销售总额" }] }), undefined);
+  assert.equal(auditEvidenceOf({ kind: "clarification", field: "metric", message: "choose", options: [] }), undefined);
 });
 
 test("发布澄清选项而不复述工具消息中的原始提问", () => {

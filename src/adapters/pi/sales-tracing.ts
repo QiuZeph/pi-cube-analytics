@@ -87,6 +87,7 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
       runtimeEvents: [] as RuntimeEvent[], outcome: undefined as "result" | "clarification" | "error" | "cancelled" | undefined,
       queries: [] as LoggedQuery[], tools: [] as Fields[], modelTurns: [] as Fields[],
       turnIndex: undefined as number | undefined,
+      agentEndAborted: false,
       scopeByCallId: new Map<string, ReturnType<typeof scopeOf>>(),
     };
   }
@@ -135,12 +136,18 @@ export function installSalesTracing(pi: Pick<ExtensionAPI, "on">, catalogVersion
     });
     current.scopeByCallId.delete(toolCallId);
   });
+  pi.on("agent_end", (event) => {
+    if (current && (event as { aborted?: boolean }).aborted === true) {
+      current.agentEndAborted = true;
+    }
+  });
   pi.on("agent_settled", async ({ aborted }) => {
     if (!current) return;
-    const { started, scopeByCallId: _scopes, turnIndex: _turnIndex, ...trace } = current;
+    const { started, scopeByCallId: _scopes, turnIndex: _turnIndex, agentEndAborted, ...trace } = current;
     current = undefined;
     const record = {
-      ...trace, catalogVersion: typeof catalogVersion === "function" ? catalogVersion() : catalogVersion, aborted, durationMs: performance.now() - started, queryCount: trace.queries.length,
+      ...trace, catalogVersion: typeof catalogVersion === "function" ? catalogVersion() : catalogVersion,
+      aborted: Boolean(aborted || agentEndAborted), durationMs: performance.now() - started, queryCount: trace.queries.length,
       requestIds: [...new Set(trace.queries.map(({ requestId }) => requestId))],
     };
     await mkdir(dirname(logPath), { recursive: true });

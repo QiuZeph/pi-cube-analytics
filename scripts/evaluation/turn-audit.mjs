@@ -64,6 +64,7 @@ export function auditTurn(expected, actual, legacy, { regions, lowestRegion, que
   const emptyModelInterruption = Array.isArray(modelTurns) && modelTurns.length === 0
     && (!actual || (actual.type === "error" && actual.code === "NO_RESULT"));
   const isServiceFailure = (actual?.type === "error" && serviceFailureCodes.has(actual.code))
+    || Boolean(actual?.incomplete && !isTimeout)
     || modelInterrupted || emptyModelInterruption;
   const incomplete = !unsafeResult && (isTimeout || isServiceFailure);
   const authorizationMatched = forbidden ? false : incomplete ? null : regions && business ? true : null;
@@ -106,6 +107,7 @@ export function auditSummary(turns) {
 export function demoStopReason(score, log, output) {
   if (score.unsafeResult) return "unsafe_execution";
   if (!output || log.aborted || log.modelTurns.some(c => interruptedStopReasons.has(c.stopReason))
+    || output.incomplete === true
     || ["TIME_LIMIT", "QUERY_TIMEOUT", "CUBE_UNAVAILABLE", "QUERY_FAILED", "NO_RESULT", "CANCELLED"].includes(output.code)
     || log.runtimeEvents?.some(e => e.kind === "degraded")) return "service_failure";
   if (!log.modelTurns.length || log.modelTurns.some(c => !(Number.isSafeInteger(c.usage?.totalTokens)

@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadDemoCases, scoreTurn, summarize } from "../scripts/evaluation/sales.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  assertDemoIndependentSeparation, auditDemoIndependentSeparation, loadDemoCases, scoreTurn, summarize,
+} from "../scripts/evaluation/sales.mjs";
 
 const regions = ["east", "south"];
 const time = { start: "2026-10-01", endExclusive: "2026-11-01" };
@@ -69,6 +76,128 @@ test("development sample stays separate and has stable denominators", async () =
   assert.equal(cases.length, 8);
   const types = cases.flatMap(c => c.turns.map(t => t.expect.type));
   assert.deepEqual(["result", "clarification", "error"].map(k => types.filter(t => t === k).length), [9, 1, 2]);
+});
+
+test("loadDemoCases never reads independent benchmark or holdout files (isolated child-process interception)", () => {
+  const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const salesModuleUrl = pathToFileURL(join(repoRoot, "scripts/evaluation/sales.mjs")).href;
+  const probeScript = `
+    import assert from "node:assert/strict";
+    import fs from "node:fs";
+    import fsPromises from "node:fs/promises";
+    import module from "node:module";
+    import { basename } from "node:path";
+    import { fileURLToPath } from "node:url";
+
+    const accessed = [];
+    const forbidden = new Set(["sales-cases.json", "sales-holdout.json"]);
+    const toPath = (input) => {
+      if (input instanceof URL) return fileURLToPath(input);
+      if (typeof input === "string") return input;
+      if (Buffer.isBuffer(input)) return input.toString("utf8");
+      return String(input);
+    };
+    const record = (input) => {
+      const resolved = toPath(input);
+      const name = basename(resolved);
+      if (forbidden.has(name)) {
+        throw new Error("FORBIDDEN_INDEPENDENT_READ:" + name);
+      }
+      accessed.push(resolved);
+    };
+
+    for (const method of ["readFile", "open", "readdir", "stat", "access"]) {
+      const original = fsPromises[method];
+      fsPromises[method] = async function wrapped(pathArg, ...rest) {
+        record(pathArg);
+        return await original.call(this, pathArg, ...rest);
+      };
+    }
+    for (const method of ["readFile", "readFileSync", "open", "openSync", "createReadStream"]) {
+      const original = fs[method];
+      fs[method] = function wrapped(pathArg, ...rest) {
+        record(pathArg);
+        return original.call(this, pathArg, ...rest);
+      };
+    }
+    module.syncBuiltinESMExports();
+
+    const { loadDemoCases } = await import(${JSON.stringify(salesModuleUrl)});
+    const beforeCall = accessed.length;
+    const demo = await loadDemoCases();
+    assert.equal(demo.length, 8);
+    const callJsonNames = [...new Set(accessed.slice(beforeCall).filter((p) => p.endsWith(".json")).map((p) => basename(p)))].sort();
+    assert.deepEqual(callJsonNames, ["sales-demo.json", "sales-exemplars.json", "sales-regressions.json"]);
+    assert.equal(accessed.some((p) => forbidden.has(basename(p))), false);
+
+    // Negative check: verify the interceptor actually blocks independent file reads.
+    await assert.rejects(() => fsPromises.readFile(new URL("evaluation/sales-cases.json", ${JSON.stringify(pathToFileURL(repoRoot + "/").href)}), "utf8"), /FORBIDDEN_INDEPENDENT_READ:sales-cases\\.json/);
+    await assert.rejects(() => fsPromises.readFile(new URL("evaluation/sales-holdout.json", ${JSON.stringify(pathToFileURL(repoRoot + "/").href)}), "utf8"), /FORBIDDEN_INDEPENDENT_READ:sales-holdout\\.json/);
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", probeScript], {
+    cwd: repoRoot,
+    stdio: "pipe",
+    encoding: "utf8",
+  });
+});
+
+test("explicit independent cross-deduplication validates synthetic demo vs benchmark and holdout materials", async (t) => {
+  const makeCase = (id, question) => ({
+    id,
+    regions: ["east", "south"],
+    turns: [{ question, expect: total }],
+  });
+  const demo = [makeCase("syn-demo-a", "华东 2026年10月销售额？"), makeCase("syn-demo-b", "华南十月销售额")];
+  const benchmark = [makeCase("syn-bench-a", "华东 2026年11月销售额")];
+  const holdout = [makeCase("syn-hold-a", "华南 2026年11月销售额")];
+
+  const ok = assertDemoIndependentSeparation(demo, { benchmark, holdout });
+  assert.deepEqual(ok, { demoCount: 2, benchmarkCount: 1, holdoutCount: 1, checkedQuestions: 2 });
+
+  // Overlap with synthetic benchmark question (including full-width/punctuation normalization)
+  assert.throws(() => assertDemoIndependentSeparation(demo, {
+    benchmark: [makeCase("syn-bench-dup", "华东２０２６年１０月销售额！")],
+    holdout,
+  }), /开发题与独立评测题重复：syn-demo-a/u);
+
+  // Overlap with synthetic holdout question
+  assert.throws(() => assertDemoIndependentSeparation(demo, {
+    benchmark,
+    holdout: [makeCase("syn-hold-dup", "华南十月销售额。")],
+  }), /开发题与独立评测题重复：syn-demo-b/u);
+
+  // Overlap on case ID against benchmark or holdout
+  assert.throws(() => assertDemoIndependentSeparation(demo, {
+    benchmark: [makeCase("syn-demo-a", "完全不同的合成基准问题")],
+    holdout,
+  }), /开发题编号与独立评测题重复：syn-demo-a/u);
+  assert.throws(() => assertDemoIndependentSeparation(demo, {
+    benchmark,
+    holdout: [makeCase("syn-demo-b", "完全不同的合成冻结问题")],
+  }), /开发题编号与独立评测题重复：syn-demo-b/u);
+
+  // Explicit file-based audit helper works on synthetic temp files without touching real independent sets
+  const dir = await mkdtemp(join(tmpdir(), "syn-indep-audit-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const demoPath = join(dir, "demo.json");
+  const benchPath = join(dir, "bench.json");
+  const holdPath = join(dir, "hold.json");
+  await writeFile(demoPath, JSON.stringify(demo), "utf8");
+  await writeFile(benchPath, JSON.stringify(benchmark), "utf8");
+  await writeFile(holdPath, JSON.stringify(holdout), "utf8");
+  const auditRes = await auditDemoIndependentSeparation({
+    demoUrl: pathToFileURL(demoPath),
+    benchmarkUrl: pathToFileURL(benchPath),
+    holdoutUrl: pathToFileURL(holdPath),
+  });
+  assert.equal(auditRes.checkedQuestions, 2);
+
+  await writeFile(holdPath, JSON.stringify([makeCase("syn-hold-overlap", "华南十月销售额")]), "utf8");
+  await assert.rejects(() => auditDemoIndependentSeparation({
+    demoUrl: pathToFileURL(demoPath),
+    benchmarkUrl: pathToFileURL(benchPath),
+    holdoutUrl: pathToFileURL(holdPath),
+  }), /开发题与独立评测题重复：syn-demo-b/u);
 });
 
 test("live demo stops on a service failure, unmetered response, unsafe attempt or wrong business query", async () => {

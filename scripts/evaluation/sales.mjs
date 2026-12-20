@@ -34,18 +34,56 @@ const root = new URL("../../evaluation/", import.meta.url);
 export const reviewsDirectory = new URL("reviewed/", root);
 export const caseDigest = (item) => createHash("sha256").update(JSON.stringify(item)).digest("hex");
 
+const normalizeQuestion = (text) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
 export async function loadDemoCases() {
-  const read = async path => JSON.parse(await readFile(new URL(path, root), "utf8"));
+  const read = async (path) => JSON.parse(await readFile(new URL(path, root), "utf8"));
   const demo = cases.parse(await read("sales-demo.json"));
-  const key = text => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  const known = new Set([...(await read("sales-cases.json")), ...(await read("sales-regressions.json")),
-    ...(await read("../config/sales-exemplars.json"))].flatMap(item => item.turns.map(turn => key(turn.question))));
-  assert.equal(new Set(demo.map(item => item.id)).size, demo.length);
-  for (const { turns } of demo) for (const { question } of turns) {
-    assert.ok(!known.has(key(question)), "开发题与已有题目或示例重复");
-    known.add(key(question));
+  const regressions = cases.parse(await read("sales-regressions.json"));
+  const exemplars = await read("../config/sales-exemplars.json");
+  const known = new Set([...regressions, ...exemplars].flatMap((item) =>
+    item.turns.map((turn) => normalizeQuestion(turn.question))));
+  assert.equal(new Set(demo.map((item) => item.id)).size, demo.length, "开发题编号重复。");
+  for (const { id, turns } of demo) for (const { question } of turns) {
+    const key = normalizeQuestion(question);
+    assert.ok(!known.has(key), "开发题与已有开发回归题、示例或本集题目重复：" + id);
+    known.add(key);
   }
   return demo;
+}
+
+export function assertDemoIndependentSeparation(rawDemo, { benchmark: rawBenchmark = [], holdout: rawHoldout = [] } = {}) {
+  const demo = cases.parse(rawDemo);
+  const benchmark = cases.parse(rawBenchmark);
+  const holdout = cases.parse(rawHoldout);
+  const independent = [...benchmark, ...holdout];
+  const independentIds = new Set(independent.map((item) => item.id));
+  const independentQuestions = new Set(independent.flatMap((item) =>
+    item.turns.map((turn) => normalizeQuestion(turn.question))));
+  let checkedQuestions = 0;
+  for (const item of demo) {
+    assert.ok(!independentIds.has(item.id), "开发题编号与独立评测题重复：" + item.id);
+    for (const { question } of item.turns) {
+      checkedQuestions++;
+      assert.ok(!independentQuestions.has(normalizeQuestion(question)), "开发题与独立评测题重复：" + item.id);
+    }
+  }
+  return {
+    demoCount: demo.length,
+    benchmarkCount: benchmark.length,
+    holdoutCount: holdout.length,
+    checkedQuestions,
+  };
+}
+
+export async function auditDemoIndependentSeparation({
+  demoUrl = new URL("sales-demo.json", root),
+  benchmarkUrl = new URL("sales-cases.json", root),
+  holdoutUrl = new URL("sales-holdout.json", root),
+} = {}) {
+  const read = async (url) => JSON.parse(await readFile(url, "utf8"));
+  const [demo, benchmark, holdout] = await Promise.all([read(demoUrl), read(benchmarkUrl), read(holdoutUrl)]);
+  return assertDemoIndependentSeparation(demo, { benchmark, holdout });
 }
 
 export async function loadSalesCases() {
