@@ -8,6 +8,15 @@
 
 当前数据库、已验证入口及历史脚本迁移清单见 [MySQL 统一存储与教程对齐](./evaluation/MYSQL-ALIGNMENT.md)。下文的 PostgreSQL 验收记录对应旧版本。
 
+## 核心能力与新版入口概览
+
+- **Vue 3 流式问数工作台（`examples/sse-demo`）**：支持口径澄清交互、多步执行回执、原生 SVG 柱状图/折线图/表格切换与取消重试，构建后由服务端 `/demo/` 同源托管，详见 [电商问数演示页说明](./examples/sse-demo/README.md)。
+- **多步依赖问数与受控执行（`SubQuestion` + `Skill` + `CLI`）**：支持 2 至 3 步跨指标线性依赖查询（区域 → 商品 → 趋势/折扣率）与并列自动暂停澄清；在线会话加载受控 [销售问数 Skill](./skills/sales-query/SKILL.md)，离线与脚本复用同 Schema 受限 CLI（`npm run sales:plan`），详见 [依赖问数与成本预检](./docs/dependent-sales.md)。
+- **多路语义与枚举召回**：Milvus 检索指标名称、别名与业务描述；Elasticsearch 匹配地区、品牌、品类及商品枚举值并映射为标准 ID（`npm run verify:values-es`）。
+- **细粒度权限治理与缓存复核**：覆盖指标级 RBAC、区域行过滤、商品名称动态脱敏、销售订单租户隔离（`tenant_id`），以及 Redis 缓存命中后的实时策略与键哈希二次复核（`scripts/verify-scope.ts`）。
+- **SQL 安全与在线成本预检**：由 Cube 统一维护关联并按成员白名单编译 SQL；MySQL 驱动层（`cube/cost-guard.cjs`）在同一连接执行 `EXPLAIN FORMAT=JSON`，支持单步与多步计划累计预估扫描行数预算拦截、超时控制与最多 100 行返回限制。
+- **自动化质量回归**：已配置 GitHub Actions 离线回归工作流（`.github/workflows/sales-quality.yml`），覆盖 TypeScript 主工程、Vue 3 前端单测构建与核心问数安全边界。
+
 ## 开发进度
 
 销售域已跑通 Pi 终端、SDK/HTTP/SSE、RPC 和 MCP 结构化查询。Cube 按指标 View 生成 SQL，MySQL 同时承载业务表和目录发布数据，Milvus 检索指标和维度语义，Elasticsearch 查商品与区域，Redis 缓存已授权的销售查询结果。模型使用 DeepSeek API。
@@ -251,51 +260,23 @@ Remove-Item Env:ANALYTICS_VERIFY_OAUTH_CUBE
 
 组织身份提供方的实际授权流程、令牌配置和成员映射另行联调。
 
-## 本地版本
+## 运行环境与版本要求
 
-| 项目 | 版本或位置 |
+| 组件 | 版本要求 |
 |---|---|
-| Pi 源码 | 工作区旁边的 `pi-upstream/`，标签 `v1.7.0`，提交 `fb0fe823539f6d04850f6e34748c01f01f212e1f` |
-| CLI 和 SDK | `@earendil-works/pi-coding-agent@1.7.0` |
-| Node.js | Pi 要求 22.19.0 或更新，本机验证为 24.15.0 |
-| npm | 本机验证为 11.12.1，应用依赖由 `package-lock.json` 固定 |
+| Pi Agent SDK | `@earendil-works/pi-coding-agent@1.7.0` |
+| Cube Core / MySQL | `cubejs/cube:v1.8.35`、`mysql:8.4` |
+| Node.js / npm | Node.js `>= 22.19.0`（推荐 24.x），依赖由 `package-lock.json` 锁定 |
 
-## 验证启动器与扩展
+## 快速校验与离线测试
 
-首次克隆后，在本项目目录安装依赖，再验证版本和扩展调用。
+首次克隆后，在本项目目录安装依赖，即可运行完整类型检查、前端构建测试与离线回归（无需配置在线大模型密钥）：
 
 ~~~powershell
 npm install --ignore-scripts
-npm run pi -- --version
+npm run typecheck
+npm run demo:typecheck
+npm run demo:test
+npm run demo:build
 npm test
 ~~~
-
-自动测试用 Pi 的本地测试模型，检查项目提示词和模型可见的工具，完成一次“用户输入 → Pi 调用测试扩展 → Pi 收到工具结果 → 输出最终回复”。它使用固定测试输入，所以可以在配置真实模型账号前重复运行。
-
-在交互终端看同样的过程：
-
-~~~powershell
-npm run pi -- --no-session --extension ./tests/fixtures/phase0-smoke.ts --tools phase0_echo --provider phase0 --model local-smoke "运行本地扩展验收"
-~~~
-
-屏幕会显示工具 `phase0_echo`、工具结果“扩展收到：Cube”和最终回复“本地工具调用通过：扩展收到：Cube”。输入 `/quit` 退出。这个命令通过参数显式加载阶段 0 的测试扩展。
-
-## 从官方源码跟踪
-
-新克隆的 Pi 源码需要安装依赖并生成模型目录。在 `pi-upstream/` 中运行：
-
-~~~powershell
-npm install --ignore-scripts
-npm run hydrate:model-data
-./pi-test.ps1 --version
-~~~
-
-回到本问数项目目录，从源码运行相同的扩展：
-
-~~~powershell
-$piUpstream = (Resolve-Path ../../pi-upstream).Path
-$piConfigDir = Join-Path (Get-Location) '.pi-local'
-& (Join-Path $piUpstream 'pi-test.ps1') --agent-dir $piConfigDir --mode json --no-session --no-extensions --no-mcp --no-skills --no-prompt-templates --no-context-files --system-prompt ./prompts/analytics.md --extension ./tests/fixtures/phase0-smoke.ts --tools phase0_echo --provider phase0 --model local-smoke "运行本地扩展验收"
-~~~
-
-可沿着源码里的 `runPrintMode`、`AgentSession.prompt` 和 `executeToolCalls` 阅读。输出里可以找到 `tool_execution_start`、`tool_execution_end` 及最终的 `message_end`。[命令入口](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/modes/print-mode.ts) · [会话逻辑](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/src/core/agent-session.ts) · [工具执行循环](https://github.com/earendil-works/pi/blob/v1.7.0/packages/agent/src/agent-loop.ts) · [项目自身的测试扩展](./tests/fixtures/phase0-smoke.ts)
