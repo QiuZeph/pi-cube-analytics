@@ -400,12 +400,12 @@ test("sanitizeEvaluationError never dumps raw exception text, API keys, URLs, or
   assert.doesNotMatch(serialized, /abc\.def_123|eyJhbG|sk-abcdefgh|topsecret|internal\.api\.local|token=xyz|raw|华东|failed Bearer/u);
 });
 
-test("verify-interview --offline --out writes a new file and refuses to silently overwrite an existing file", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "verify-interview-out-"));
+test("verify-resilience --offline --out writes a new file and refuses to silently overwrite an existing file", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "verify-resilience-out-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const outPath = join(dir, "offline-demo.json");
 
-  const first = spawnSync(process.execPath, ["scripts/verify-interview.mjs", "--offline", "--summary", "--out", outPath], {
+  const first = spawnSync(process.execPath, ["scripts/verify-resilience.mjs", "--offline", "--summary", "--out", outPath], {
     cwd: repoRoot,
     encoding: "utf8",
   });
@@ -414,7 +414,7 @@ test("verify-interview --offline --out writes a new file and refuses to silently
   const parsed = JSON.parse(firstContent);
   assert.equal(parsed.mode, "offline-model-free-demo");
 
-  const second = spawnSync(process.execPath, ["scripts/verify-interview.mjs", "--offline", "--summary", "--out", outPath], {
+  const second = spawnSync(process.execPath, ["scripts/verify-resilience.mjs", "--offline", "--summary", "--out", outPath], {
     cwd: repoRoot,
     encoding: "utf8",
   });

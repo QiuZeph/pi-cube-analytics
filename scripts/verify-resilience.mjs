@@ -27,9 +27,9 @@ const { values: cli } = parseArgs({
 if (cli.help) {
   console.log([
     "本地无模型演示与核验入口（不调用 LLM、不出网）：",
-    "  node scripts/verify-interview.mjs --offline [--summary] [--out <jsonPath>]",
+    "  node scripts/verify-resilience.mjs --offline [--summary] [--out <jsonPath>]",
     "    零外部依赖离线演示：覆盖日期闭开区间、口径澄清、区域 RBAC、两步计划、Pi 宿主终轮中断兜底与审计口径对账。",
-    "  node --env-file=.env scripts/verify-interview.mjs [--summary] [--out <jsonPath>]",
+    "  node --env-file=.env scripts/verify-resilience.mjs [--summary] [--out <jsonPath>]",
     "    真实 Cube + MySQL 只读对账：覆盖 8 组 12 轮开发样本、B4 微秒边界、折扣率、空两步计划与只读回流校验。",
   ].join("\n"));
   process.exit(0);
@@ -106,7 +106,7 @@ async function runOfflineDemo() {
     return [{ [measure]: "3.09" }];
   };
 
-  const identity = { subject: "interview-offline", regions: ["east", "south"], accessTags: ["sales"] };
+  const identity = { subject: "demo-offline", regions: ["east", "south"], accessTags: ["sales"] };
   const queries = [];
   const data = createCubeAnalytics(snapshot, stubLoad);
   const app = createAnalytics({
@@ -305,7 +305,7 @@ const actions = {
 const profile = catalogProfile("sales");
 const catalog = await readVerifiedCatalog(profile.snapshotPath, profile.config, await createLocalCubeClient().meta());
 function setup(regions, queries) {
-  const identity = { subject: "interview-local", regions, accessTags: ["sales"] };
+  const identity = { subject: "demo-local", regions, accessTags: ["sales"] };
   const data = createCubeAnalytics(catalog, createLocalCubeClient(identity).load);
   return createAnalytics({ catalog: data.catalog, data, identity, accessTags: identity.accessTags,
     now: () => new Date("2026-11-30T12:00:00Z"), onQuery: q => queries.push(q) });
@@ -362,7 +362,7 @@ try {
       reason: syntheticReview.reason, traceIds: syntheticReview.traceIds }],
   };
   const validCorrection = {
-    reviewer: "interview-check", pattern: "filter",
+    reviewer: "audit-check", pattern: "filter",
     question: "华东2026年10月1日至11月1日含当天净收入合计",
     keywords: ["含当天", "净收入", "合计"],
     query: { mode: "new", metric: net, region: "east", time: { start: "2026-10-01", endInclusive: "2026-11-01" } },

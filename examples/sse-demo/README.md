@@ -96,4 +96,4 @@ node examples/sse-demo/mock/verify-mock.mjs
 - 「2026年10月华东净收入是多少？」返回 `progress → progress → result → done`，`rows[0].net_revenue` 为 `"1536.00"` CNY，`requestId` 为 `13754f73-f0cb-4e38-a909-4c45ff05a16f`。
 - 「2026年10月华南收入是多少？」返回 `progress → progress → clarification → done`，指标选项为「销售总额」和「净收入」。同会话提交选项标签「净收入」，返回 `progress → progress → result → done`，`rows[0].net_revenue` 为 `"1345.00"` CNY，`requestId` 为 `dc7851d0-d80f-4b0a-befa-9d80d1cfd37d`。
 - 两次 `result` 均含 `rows`、`metric`、`scope`、`requestId`、`catalogVersion` 和 `cubeQuery`。`catalogVersion` 均为 `b1c8d8a8decaa401cf580e99055b83f28c5751ce6235722bdaa83542a8cf5726`。`cubeQuery` 的度量为 `sales_net.net_revenue`，地区分别为 `east` 和 `south`，时间范围为 `[2026-10-01, 2026-11-01)`（`Asia/Shanghai`）。
-- 证据日志 `F:/code/练习/实习准备/docs/evidence/m1/e2e-demo/e2e-demo-2026-12-04T11-16-00-081Z.log`，SHA-256 `dc3efc2cf4c78fcc5bf49d42f1f577d833cad23e48bef77ae2820e12658e6f1e`。
+- 证据日志 `e2e-demo-2026-12-04T11-16-00-081Z.log`，SHA-256 `dc3efc2cf4c78fcc5bf49d42f1f577d833cad23e48bef77ae2820e12658e6f1e`。

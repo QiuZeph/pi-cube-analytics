@@ -4,12 +4,12 @@
 
 ## 1. 快速本地演示与核验（无模型）
 
-`scripts/verify-interview.mjs` 提供两种无模型复现入口：
+`scripts/verify-resilience.mjs` 提供两种无模型复现入口：
 
 ### 1.1 零外部依赖离线演示（无需 Docker / MySQL / Cube / `.env`）
 
 ```powershell
-node scripts/verify-interview.mjs --offline --summary
+node scripts/verify-resilience.mjs --offline --summary
 ```
 
 可选参数 `--out <tempJsonPath>` 可将完整结构化 JSON 写入临时目录，不污染仓库目录；写入采用独占新建（`flag: "wx"`, `mode: 0o600`），若目标文件已存在则拒绝静默覆盖并以非零退出码结束。该模式使用内存 Cube 桩数据与真实 `createAnalytics`、`publishOutcome`、`createHostSession`、`scoreTurn`/`demoStopReason`，验证：
@@ -25,10 +25,10 @@ node scripts/verify-interview.mjs --offline --summary
 
 ```powershell
 # 人类可读摘要
-node --env-file=.env scripts/verify-interview.mjs --summary
+node --env-file=.env scripts/verify-resilience.mjs --summary
 
 # 完整 JSON 输出（保持原有默认行为）
-node --env-file=.env scripts/verify-interview.mjs
+node --env-file=.env scripts/verify-resilience.mjs
 ```
 
 覆盖 8 组 12 轮开发样本对账（9 查数 / 1 澄清 / 2 拒绝）、B4 边界与 `2026-10-31 23:59:59.999500` 微秒级订单对账、折扣率（`3.09%`）、空两步计划停跑，以及只读 `verifyPromotion` SQL 核验（不写入 `config/`）。

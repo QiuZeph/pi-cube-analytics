@@ -6,7 +6,7 @@
 
 比如，用户只说「收入」，系统会先确认是销售总额还是净收入。用户确认后，还可以接着问「只看张三呢？」。系统沿用上一轮的指标，只更新客户筛选条件。
 
-当前数据库、已验证入口及历史脚本迁移清单见 [MySQL 统一存储与教程对齐](./evaluation/MYSQL-ALIGNMENT.md)。下文的 PostgreSQL 验收记录对应旧版本。
+当前数据库、已验证入口及历史脚本迁移清单见 [MySQL 统一存储与功能验收对齐](./evaluation/MYSQL-ALIGNMENT.md)。下文的 PostgreSQL 验收记录对应旧版本。
 
 ## 核心能力与新版入口概览
 
@@ -23,7 +23,6 @@
 
 本地交付验收以同一道商品排名题对照 Pi、MCP 和独立 SQL，并串联双索引发布、目录回滚、缓存失效和依赖故障。真实模型、性能和权限的实测数据及环境限制集中记录在下列文件。
 
-- [项目逐字稿](./evaluation/PROJECT-WALKTHROUGH.md)
 - [评测与验收重跑](./evaluation/README.md)
 - [直接生成 SQL 对照](./evaluation/TEXT2SQL.md) · [澄清失败复盘](./evaluation/CLARIFICATION-REVIEW.md)
 - [MySQL 索引与 Redis 性能对照](./db/SALES-PERFORMANCE.md) · [运行监控与评测看板](./evaluation/operations.md)
@@ -110,7 +109,7 @@ npm run verify:stage2 -- --live
 
 两条阶段 2 验收命令均查询真实 Cube 和 MySQL。第一条用固定的测试模型验证工具顺序、分支恢复、同名客户、时间粒度和在途取消，第二条用 DeepSeek 验证主流程。每轮成功查询都用独立 SQL 核对指标、条件、客户、金额和结果行。工具调用与对账结果分别保存到 `.pi-local/stage2-verification.json` 和 `.pi-local/stage2-live.json`。
 
-取消用例临时锁住本地练习库的订单表，观测一个真实 SQL 在锁上等待。报告分别记录 Pi 停止等待的耗时、Cube 的队列撤销确认和 MySQL 语句结束的耗时。当前 MySQL 驱动在队列撤销后仍可能执行已经提交的语句，直到 10 秒超时。验收结束会释放锁并清理同名客户的临时测试数据。
+取消用例临时锁住本地测试库的订单表，观测一个真实 SQL 在锁上等待。报告分别记录 Pi 停止等待的耗时、Cube 的队列撤销确认和 MySQL 语句结束的耗时。当前 MySQL 驱动在队列撤销后仍可能执行已经提交的语句，直到 10 秒超时。验收结束会释放锁并清理同名客户的临时测试数据。
 
 ### 代码阅读路线
 
@@ -155,7 +154,7 @@ npm run verify:stage3 -- --live
 
 两步模板支持全部区域及“只在华东和华南里找……”形式的明确区域列表。排除条件和无法解析的子集会停止查询。可用普通查询分别查看指定区域。普通查询和两步计划在同一轮重复提交同样的无效参数时都会停止。
 
-[示例文件](./config/sales-exemplars.json)保留已对账的过滤、趋势、排名和比较案例。两组评测开始前用独立 SQL 对账，报告记录 SQL、预期和实际结果。按问题关键词选择，每种类型最多注入一条，发给模型的内容只有示例问题和工具参数。练习时如果要关闭示例，在启动前将 `ANALYTICS_FEW_SHOT` 设为 `0`。交互追踪存入 `.pi-local/sales/traces.jsonl`，按 `traceId` 查看原问题、目录版本和工具调用。每次 Cube 请求单独记录请求号、耗时、返回行数或错误码，第二步失败时仍保留第一步的记录。
+[示例文件](./config/sales-exemplars.json)保留已对账的过滤、趋势、排名和比较案例。两组评测开始前用独立 SQL 对账，报告记录 SQL、预期和实际结果。按问题关键词选择，每种类型最多注入一条，发给模型的内容只有示例问题和工具参数。调试时如果要关闭示例，在启动前将 `ANALYTICS_FEW_SHOT` 设为 `0`。交互追踪存入 `.pi-local/sales/traces.jsonl`，按 `traceId` 查看原问题、目录版本和工具调用。每次 Cube 请求单独记录请求号、耗时、返回行数或错误码，第二步失败时仍保留第一步的记录。
 
 更完整的独立题库、模型用量和失败回流见[销售评测说明](./evaluation/README.md)。用 `npm run eval:sales -- --live` 运行真实模型对照，用 `npm run eval:sales -- --suite regression --live --strict` 验收已修复的案例。
 
@@ -230,7 +229,7 @@ ANALYTICS_MCP_LOCAL_USERS='[{"subject":"bi-demo","regions":["east"],"accessTags"
 
 查询结果在 `structuredContent` 中，`kind: "result"` 包含 `columns`、`rows`、`metric`、`truncated` 和 `requestId`。金额采用字符串保留精度。若指标有歧义，返回 `kind: "clarification"` 及候选，调用方选定后重新提交完整查询。被拒绝的查询返回 `kind: "error"` 及业务错误码。
 
-销售问数的终端、HTTP 和 RPC 入口使用 Pi 进程内的 MCP 客户端调用这套工具。Pi 会在自己的会话里保留澄清和追问条件，在条件完整后把查询交给 MCP。两步查询仍由 Pi 依次提交。外部系统通过独立的 HTTP 入口调用同一套工具。基线订单练习使用自己的 Catalog 和查询入口。
+销售问数的终端、HTTP 和 RPC 入口使用 Pi 进程内的 MCP 客户端调用这套工具。Pi 会在自己的会话里保留澄清和追问条件，在条件完整后把查询交给 MCP。两步查询仍由 Pi 依次提交。外部系统通过独立的 HTTP 入口调用同一套工具。基线订单样本使用自己的 Catalog 和查询入口。
 
 运行 `npm run verify:mcp`，对华东、华南身份分别通过独立 MCP 和 Pi 的 HTTP/SSE 入口查数，和 MySQL SQL 对账，并验证指标澄清、追问及区域隔离。默认用固定模型。运行 `npm run verify:mcp -- --live` 则使用 DeepSeek 重跑同一套验收。报告分别保存在 `.pi-local/mcp-verification.json` 和 `.pi-local/mcp-live.json`，记录金额、Catalog 版本和请求号。两种模式分别包含在 `npm run verify:all` 和 `npm run verify:all -- --live` 中。
 
