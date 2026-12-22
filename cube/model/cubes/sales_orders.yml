@@ -11,6 +11,9 @@ cubes:
         sql: order_id
         type: string
         primary_key: true
+      - name: tenant_id
+        sql: tenant_id
+        type: string
       - name: region_id
         sql: region_id
         type: string

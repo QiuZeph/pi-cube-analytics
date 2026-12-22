@@ -1,0 +1,20 @@
+name: Sales analytics checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run demo:typecheck
+      - run: npm run demo:test
+      - run: npm run demo:build
+      - run: node --test tests/subquestions.test.mjs tests/cost-guard.test.mjs tests/sales-analytics.test.mjs tests/date-range-boundaries.test.mjs tests/sales-evaluation.test.mjs

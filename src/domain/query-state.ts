@@ -12,6 +12,8 @@ export type QueryPatch = {
   customer?: string | null;
   region?: string | null;
   productId?: string | null;
+  brand?: string | null;
+  category?: string | null;
   product?: string;
   time?: TimeInput | null;
   granularity?: string | null;
@@ -25,6 +27,8 @@ export type QueryState = {
   region?: string;
   regionIds?: string[];
   productId?: string;
+  brand?: string;
+  category?: string;
   time?: DateRange;
   granularity?: string;
   sort?: Sort;
@@ -35,12 +39,25 @@ export const maxRows = 100;
 export const maxSalesDays = 366;
 export const salesTurnTimeoutMs = 30000;
 
-export type SalesPlan = {
-  kind: "lowest_region_products";
+export type SubQuestion = {
+  id: string;
+  metric: string;
+  groupBy: "region" | "product" | "order_date" | "total";
+  granularity?: string;
+  direction?: Sort["direction"];
+  limit?: number;
+  dependsOn?: string;
+};
+export type DynamicPlan = { kind: "subquestions"; time: TimeInput; steps: SubQuestion[] };
+export type SalesPlan = DynamicPlan | ({
   metric: string;
   time: TimeInput;
   limit: number;
-};
+} & ({ kind: "lowest_region_products" } | {
+  kind: "region_products";
+  selectRegion: { direction: Sort["direction"] };
+  rankProducts: { regionFrom: "selectRegion.id"; direction: Sort["direction"] };
+}));
 
 type QueryErrorCode = "INVALID_INPUT" | "FORBIDDEN" | "UNKNOWN_METRIC" | "CUBE_UNAVAILABLE"
   | "TIME_LIMIT" | "QUERY_TIMEOUT" | "CLARIFICATION_REQUIRED" | "NO_REGION_RESULT" | "PLAN_SCOPE_UNSUPPORTED";

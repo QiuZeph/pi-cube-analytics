@@ -32,6 +32,30 @@ export function exampleStrategy(value = "legacy"): ExampleStrategy {
   throw new Error("ANALYTICS_FEW_SHOT_STRATEGY 必须是 legacy 或 compatible。");
 }
 
+function referencesProduct(example: Example) {
+  return example.turns.some(({ query, evidence }) => {
+    const raw = query as Record<string, unknown>;
+    return Boolean(raw.product || raw.productId
+      || query.groupBy?.includes("product")
+      || evidence?.columns?.includes("product.name"));
+  });
+}
+
+export function filterExamplesForScope(
+  examples: readonly Example[],
+  { allowedMetricIds, allowedRegions, maskProductNames }: {
+    allowedMetricIds: ReadonlySet<string>;
+    allowedRegions?: readonly string[];
+    maskProductNames?: boolean;
+  },
+): Example[] {
+  return examples.filter((example) => {
+    if (maskProductNames && referencesProduct(example)) return false;
+    return example.turns.every(({ query }) => (!query.metric || allowedMetricIds.has(query.metric))
+      && (!allowedRegions || !query.region || allowedRegions.includes(query.region)));
+  });
+}
+
 function rankedKeywords(question: string, examples: readonly Example[]) {
   const text = normalize(question);
   const scored = examples.map((example) => {
@@ -46,7 +70,7 @@ function rankedKeywords(question: string, examples: readonly Example[]) {
 // A strong shape signal can veto examples, but never changes the user query.
 function compatibleExamples(question: string, ranked: readonly Example[]) {
   const text = normalize(question);
-  if (/最低/u.test(text) && /地区|区域/u.test(text) && /商品|产品/u.test(text)) return [];
+  if (/最低|最高|最多|最少/u.test(text) && /地区|区域/u.test(text) && /商品|产品/u.test(text)) return [];
   const trend = /按月|逐月|每月|月度|月份趋势/u.test(text);
   const ranking = /商品|产品/u.test(text) && /排行|排名|前\s*[一二三四五六七八九十\d]|top\s*\d/iu.test(text);
   if (trend && ranking) return [];

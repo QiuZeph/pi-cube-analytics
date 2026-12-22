@@ -62,10 +62,15 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
       if (allowedRegions && regionId && !state.region) {
         (query.filters ??= []).push({ member: regionId, operator: "equals", values: [...allowedRegions] });
       }
+      // The restricted name must never enter the SQL result or the Redis payload.
+      const projectionFields = query.dimensions;
+      if (options.maskProductNames && query.dimensions) {
+        query.dimensions = query.dimensions.filter(member => !member.endsWith(".product_name"));
+      }
       const rows = await load(query, options);
       options.signal.throwIfAborted();
       const projection = [
-        ...(query.dimensions ?? []).map((source) => {
+        ...(projectionFields ?? []).map((source) => {
           const dimension = dimensions.find(({ groupMembers }) => groupMembers.includes(source))!;
           if (source === customerId) return { source, key: "customer.id", title: "客户 ID" };
           if (source === customerName) return { source, key: "customer.name", title: dimension.title };
@@ -87,7 +92,7 @@ export function createCubeAnalytics(snapshot: Catalog, load: Load): AnalyticsDat
       return {
         columns: projection.map(({ key, title }) => ({ key, title })),
         rows: rows.slice(0, state.limit).map((row) =>
-          Object.fromEntries(projection.map(({ source, key }) => [key, cell(row[source], source === metric.member ? metric.unit : undefined)]))),
+          Object.fromEntries(projection.map(({ source, key }) => [key, options.maskProductNames && key === "product.name" ? "已脱敏" : cell(row[source], source === metric.member ? metric.unit : undefined)]))),
         truncated: rows.length > state.limit,
         query,
         cubeQuery: query,

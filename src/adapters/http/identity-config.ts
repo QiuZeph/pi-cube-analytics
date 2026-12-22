@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import catalogConfig from "../../../config/catalog.sales.zh-CN.json" with { type: "json" };
-import type { AnalyticsIdentity } from "../../application/access-scope.ts";
+import { tenantOf, type AnalyticsIdentity } from "../../application/access-scope.ts";
 import type { HttpAuth } from "./server.ts";
 
-const allowedRegions = new Set(catalogConfig.dimensions.flatMap(({ values }) => values?.map(({ id }) => id) ?? []));
+const allowedRegions = new Set(catalogConfig.dimensions.filter(d => d.id === "region").flatMap(({ values }) => values?.map(({ id }) => id) ?? []));
 const allowedTags = new Set(catalogConfig.metrics.flatMap(({ accessTags }) => accessTags));
 
 function textList(input: unknown, allowed: Set<string>, required: boolean): string[] | undefined {
@@ -18,11 +18,16 @@ function decodeIdentity(subject: unknown, value: unknown) {
     || !value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("身份目录条目无效。");
   }
-  const { regions, accessTags } = value as Record<string, unknown>;
+  const { regions, accessTags, tenantId, maskProductNames } = value as Record<string, unknown>;
   const regionIds = textList(regions, allowedRegions, true);
   const tags = textList(accessTags, allowedTags, false);
   if (!regionIds || !tags) throw new Error("身份目录的区域或权限标签无效。");
-  return { subject, regions: regionIds, accessTags: tags } satisfies AnalyticsIdentity;
+  if ((tenantId !== undefined && typeof tenantId !== "string")
+    || (maskProductNames !== undefined && typeof maskProductNames !== "boolean")) throw Error("租户或脱敏配置无效");
+  const identity = { subject, regions: regionIds, accessTags: tags,
+    ...(tenantId !== undefined ? { tenantId } : {}), ...(maskProductNames !== undefined ? { maskProductNames } : {}) };
+  tenantOf(identity);
+  return identity;
 }
 
 function readConfig(source: string, name: string): unknown {
@@ -56,9 +61,10 @@ export function createLocalAuth(source: string, name = "ANALYTICS_HTTP_LOCAL_USE
       throw new Error("本地身份令牌需要 32 到 128 个 URL 安全字符。");
     }
     const key = fingerprint(user.token);
-    if (tokens.has(key) || subjects.has(identity.subject)) throw new Error("本地身份或令牌重复。");
+    const account = JSON.stringify([tenantOf(identity), identity.subject]);
+    if (tokens.has(key) || subjects.has(account)) throw new Error("本地身份或令牌重复。");
     tokens.set(key, identity);
-    subjects.add(identity.subject);
+    subjects.add(account);
   }
   return {
     authenticate(request) {

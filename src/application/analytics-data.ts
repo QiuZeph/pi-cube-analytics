@@ -1,9 +1,9 @@
 import type { QueryState } from "../domain/query-state.ts";
 
-export type RequestOptions = { requestId: string; signal: AbortSignal; allowedRegions?: readonly string[] };
+export type RequestOptions = { planId?: string; maskProductNames?: boolean; requestId: string; signal: AbortSignal; allowedRegions?: readonly string[] };
 export type QueryReceipt = {
   requestId: string;
-  step?: "lowest_region" | "product_ranking";
+  step?: "lowest_region" | "top_region" | "product_ranking" | `sq_${string}`;
   scope: QueryState | { customer: string };
   durationMs: number;
   status: "result" | "error" | "cancelled";

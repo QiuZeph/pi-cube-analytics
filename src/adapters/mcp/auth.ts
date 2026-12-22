@@ -64,7 +64,12 @@ export function createMcpAuth(env: NodeJS.ProcessEnv): McpAuth {
         const identity = directory.get(payload.sub ?? "");
         if (identity) {
           const scopes = typeof payload.scope === "string" ? payload.scope.split(" ") : [];
-          return { ...identity, scopes: new Set(scopes) };
+          const expMs = typeof payload.exp === "number" ? payload.exp * 1000 : undefined;
+          return {
+            ...identity,
+            scopes: new Set(scopes),
+            ...(expMs !== undefined ? { isActive: () => Date.now() < expMs } : {}),
+          };
         }
       } catch {
         return;

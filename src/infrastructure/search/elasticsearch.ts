@@ -30,7 +30,7 @@ export function connectElasticsearch(url: string, apiKey?: string): Request {
 export async function buildValuesIndex(client: Request, values: Value[], release: string, attempt: string) {
   const hash = (input: string) => createHash("sha256").update(input).digest("hex");
   const artifact = "values_" + hash(JSON.stringify([release, attempt])).slice(0, 32);
-  const docs = values.filter(({ dimensionId }) => dimensionId === "product" || dimensionId === "region");
+  const docs = values.filter(({ dimensionId }) => ["product","region","brand","category"].includes(dimensionId));
   const keyword = { type: "keyword" };
   const text = { type: "text", analyzer: "value_parts" };
   await client("/" + artifact, { method: "PUT", body: {
@@ -55,7 +55,7 @@ export async function buildValuesIndex(client: Request, values: Value[], release
 }
 
 export async function searchValues(
-  client: Request, index: string, values: readonly Value[], dimensionId: "product" | "region",
+  client: Request, index: string, values: readonly Value[], dimensionId: "product" | "region" | "brand" | "category",
   term: string, allowedIds?: readonly string[], signal?: AbortSignal,
 ) {
   if (!/^values_[a-z0-9_]+$/.test(index)) throw new Error("无效的 Elasticsearch 索引");

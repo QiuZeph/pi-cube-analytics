@@ -7,6 +7,7 @@ import { buildRuntimeReport, parseTraces } from "./monitoring/runtime.mjs";
 const { values } = parseArgs({ options: {
   traces: { type: "string", multiple: true },
   source: { type: "string" },
+  "max-corrections": {type:"string"},
   since: { type: "string" }, until: { type: "string" },
   "max-p95-ms": { type: "string", default: "10000" },
   "min-success-rate": { type: "string", default: "0.95" },
@@ -48,6 +49,7 @@ for (const path of sources) {
 const selected = values.source ? traces.filter(trace => (trace.source ?? "pi") === values.source) : traces;
 const report = buildRuntimeReport(selected, {
   since: start, until: end,
+  maxCorrectionAttempts: values["max-corrections"] === undefined ? undefined : Number(values["max-corrections"]),
   maxP95Ms: Number(values["max-p95-ms"]), minSuccessRate: Number(values["min-success-rate"]),
 });
 console.log(JSON.stringify({ ...report, source: values.source ?? "all", filesRead, invalidLines }, null, 2));

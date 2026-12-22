@@ -226,6 +226,17 @@ async function run() {
     assert.equal(twoStepRes.steps[1].id, 'product_ranking');
     assert.equal(twoStepRes.steps[1].dependsOn, 'top_region');
 
+    const lowEvents = await askAndParse(baseUrl, sessionId, '找出上月销售总额最低的区域并看其商品排名');
+    const low = lowEvents.find((e) => e.type === 'result');
+    assert.equal(lowEvents.at(-1).type, 'done');
+    assert.match(low.message, /最低/);
+    assert.equal(low.steps[0].id, 'lowest_region');
+    assert.equal(low.steps[1].dependsOn, low.steps[0].id);
+    assert.equal(low.scope.region, low.steps[0].region.label);
+    assert.deepEqual(low.cubeQuery.filters[0].values, [low.steps[0].region.id]);
+    assert.ok(Number(low.steps[0].value) < Number(twoStepRes.steps[0].value));
+    assert.notEqual(low.scope.region, twoStepRes.scope.region);
+
     // 3.4 clarification-metric.sse + round-2 follow-up
     const clarEvts = await askAndParse(baseUrl, sessionId, '按月查看今年各月收入');
     assert.equal(clarEvts.at(-1).type, 'done');

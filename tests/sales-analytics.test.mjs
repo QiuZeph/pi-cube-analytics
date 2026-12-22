@@ -168,6 +168,39 @@ test("同一轮的两步计划串行执行，第二步仅使用第一步返回�
   assert.equal(app.getState().last.region, "north");
 });
 
+test("区域与商品排序独立，依赖继承区域、时间与剩余预算", async () => {
+  const plan = { kind: "region_products", metric: "gross_revenue", time: { month: "last" }, limit: 3,
+    selectRegion: { direction: "desc" }, rankProducts: { regionFrom: "selectRegion.id", direction: "asc" } };
+  const { app, requests } = setup();
+  app.beginTurn("先找上月销售额最高的区域，再看该区域销售额最低的三件商品");
+  const result = await app.runPlan(plan);
+  assert.equal(result.kind, "result");
+  assert.deepEqual(result.steps.map(s => s.id), ["top_region", "product_ranking"]);
+  assert.equal(result.steps[1].dependsOn, "top_region");
+  assert.deepEqual(requests.map(r => r.state.sort.direction), ["desc", "asc"]);
+  assert.deepEqual(requests.map(r => r.state.limit), [1, 3]);
+  assert.equal(requests[1].state.region, "north");
+  assert.deepEqual(requests[1].state.time, requests[0].state.time);
+  assert.equal(requests[1].options.signal, requests[0].options.signal);
+  for (const patch of [{ rankProducts: { direction: "asc", regionFrom: "other.id" } },
+    { selectRegion: { direction: "random" } }, { limit: 101 }]) {
+    const bad = setup();
+    bad.app.beginTurn("先找上月销售额最高的区域，再查商品");
+    assert.equal((await bad.app.runPlan({ ...plan, ...patch })).code, "INVALID_INPUT");
+    assert.equal(bad.requests.length, 0);
+  }
+});
+
+test("未定义的件数指标不能用金额替代，单步与两步均在执行前终止", async () => {
+  const { app, requests } = setup();
+  const patch = { mode: "new", metric: "gross_revenue", time: { month: "last" }, limit: 5 };
+  app.beginTurn("上月商品销量排名");
+  assert.equal((await app.query(patch)).code, "UNKNOWN_METRIC");
+  app.beginTurn("上月销售额最低的区域里商品销量最高的是哪些");
+  assert.equal((await app.runPlan({ ...patch, kind: "lowest_region_products" })).code, "UNKNOWN_METRIC");
+  assert.equal(requests.length, 0);
+});
+
 test("两步计划遇到第一步空结果或无权指标时停止", async () => {
   const plan = { kind: "lowest_region_products", metric: "gross_revenue", time: { month: "last" }, limit: 5 };
   const empty = setup(["sales"], []);
@@ -399,7 +432,7 @@ test("discount_rate builds on sales_discount and maps finite decimals and null w
     { view: "sales_discount", metric: "discount_rate", title: "折扣率" },
   ].map(({ view, metric, title }) => ({
     measures: [{ name: view + "." + metric, type: "number", title, description: "测试口径" }],
-    dimensions: ["order_date", "product_id", "product_name", "region_id", "region_name"]
+    dimensions: ["order_date", "product_id", "product_name", "region_id", "region_name", "brand", "category"]
       .map(member => ({ name: view + "." + member, type: member === "order_date" ? "time" : "string" })),
   }));
   const snapshot = buildCatalog(salesConfig, { cubes });

@@ -32,9 +32,10 @@ function outcome(trace) {
   return "unclassified";
 }
 
-export function buildRuntimeReport(traces, { since, until, maxP95Ms, minSuccessRate }) {
+export function buildRuntimeReport(traces, { since, until, maxP95Ms, minSuccessRate, maxCorrectionAttempts = Infinity }) {
   const start = Date.parse(since);
   const end = Date.parse(until);
+  if (!(maxCorrectionAttempts === Infinity || (Number.isSafeInteger(maxCorrectionAttempts) && maxCorrectionAttempts >= 0))) throw new Error("无效的修正次数阈值");
   if (!(start < end) || !Number.isFinite(maxP95Ms) || maxP95Ms <= 0
       || !Number.isFinite(minSuccessRate) || minSuccessRate < 0 || minSuccessRate > 1) {
     throw new Error("监控窗口或告警阈值无效。");
@@ -45,8 +46,20 @@ export function buildRuntimeReport(traces, { since, until, maxP95Ms, minSuccessR
   }).map(trace => [trace.traceId, trace])).values()];
   const outcomes = { result: 0, clarification: 0, error: 0, cancelled: 0, unclassified: 0 };
   const events = Object.fromEntries(eventKinds.map(kind => [kind, 0]));
-  const unsuccessful = [];
+  const unsuccessful = [], retried = new Set();
+  let correctedTurns = 0, correctionAttempts = 0;
   for (const trace of selected) {
+    let retryPending = false, corrected = false;
+    for (const tool of Array.isArray(trace.tools) ? trace.tools : []) {
+      if (tool?.toolName !== "cube_query") continue;
+      if (retryPending) {
+        retried.add(trace.traceId);
+        correctionAttempts++;
+        if (tool.status === "result") corrected = true;
+      }
+      retryPending = tool.status === "error" && tool.errorCode === "INVALID_INPUT";
+    }
+    if (corrected) correctedTurns++;
     const status = outcome(trace);
     outcomes[status]++;
     if (status !== "result" && status !== "clarification") unsuccessful.push(trace.traceId);
@@ -59,6 +72,9 @@ export function buildRuntimeReport(traces, { since, until, maxP95Ms, minSuccessR
   const p95Ms = durations.at(Math.ceil(durations.length * 0.95) - 1) ?? null;
   const successRate = selected.length ? (outcomes.result + outcomes.clarification) / selected.length : null;
   const alerts = [];
+  if (correctionAttempts > maxCorrectionAttempts) {
+    alerts.push({code:"PARAMETER_RETRY_LIMIT",actual:correctionAttempts,threshold:maxCorrectionAttempts,traceIds:[...retried]});
+  }
   if (p95Ms !== null && p95Ms > maxP95Ms) {
     alerts.push({ code: "P95_EXCEEDED", actual: p95Ms, threshold: maxP95Ms,
       traceIds: selected.filter(trace => trace.durationMs > maxP95Ms).map(trace => trace.traceId) });
@@ -66,5 +82,5 @@ export function buildRuntimeReport(traces, { since, until, maxP95Ms, minSuccessR
   if (successRate !== null && successRate < minSuccessRate) {
     alerts.push({ code: "SUCCESS_RATE_BELOW_TARGET", actual: successRate, threshold: minSuccessRate, traceIds: unsuccessful });
   }
-  return { since, until, total: selected.length, p95Ms, successRate, outcomes, events, alerts };
+  return { correctionAttempts, correctedTurns, since, until, total: selected.length, p95Ms, successRate, outcomes, events, alerts };
 }

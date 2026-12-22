@@ -272,10 +272,10 @@ export async function createAnalyticsSession(identity: AnalyticsIdentity, option
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) {
     throw new Error("无效的问数会话编号。");
   }
-  const principal = createHash("sha256").update(identity.subject).digest("hex");
+  const principal = createHash("sha256").update(JSON.stringify([identity.tenantId ?? "default",identity.subject,!!identity.maskProductNames])).digest("hex");
   const principalDirectory = join(agentDirectory, "host", principal);
   const directory = join(principalDirectory, id);
-  const scope = { subject: identity.subject, accessTags: [...identity.accessTags], regions: [...identity.regions] };
+  const scope = { ...identity, accessTags: [...identity.accessTags], regions: [...identity.regions] };
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: "off",
   });

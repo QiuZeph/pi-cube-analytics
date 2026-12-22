@@ -31,7 +31,7 @@ function scopeOf(value: unknown) {
   if (!value || typeof value !== "object") return undefined;
   const scope = fields(value);
   return {
-    ...selectFields(scope, ["mode", "metric", "customer", "region", "productId", "granularity", "limit", "kind", "field", "workflow"]),
+    ...selectFields(scope, ["mode", "metric", "customer", "region", "productId", "brand", "category", "granularity", "limit", "kind", "field", "workflow"]),
     groupBy: strings(scope.groupBy), regionIds: strings(scope.regionIds),
     time: scope.time === null ? null : selectFields(scope.time, ["month", "quarter", "year", "basis", "start", "endInclusive", "endExclusive"]),
     sort: scope.sort === null ? null : selectFields(scope.sort, ["field", "direction"]),
@@ -66,7 +66,7 @@ function stepsOf(value: unknown) {
   return Array.isArray(value) ? value.map((item) => {
     const step = fields(item);
     const rows = Array.isArray(step.rows) ? step.rows : undefined;
-    const region = step.id === "lowest_region" ? fields(rows?.[0])["region.id"] : step.confirmedRegion;
+    const region = (step.id === "lowest_region" || step.id === "top_region") ? fields(rows?.[0])["region.id"] : step.confirmedRegion;
     return {
       ...selectFields(step, ["id", "requestId", "dependsOn"]),
       scope: scopeOf(step.state),

@@ -14,6 +14,9 @@ export function buildQueryPlan(state: QueryState, catalog: Catalog): CubeQuery {
   if (state.region) {
     filters.push({ member: dimensions.get("region")!.filterMember, operator: "equals", values: [state.region] });
   }
+  for (const key of ["brand","category"] as const) {
+    if (state[key]) filters.push({member:dimensions.get(key)!.filterMember,operator:"equals",values:[state[key]]});
+  }
   if (state.productId) {
     filters.push({ member: dimensions.get("product")!.filterMember, operator: "equals", values: [state.productId] });
   }

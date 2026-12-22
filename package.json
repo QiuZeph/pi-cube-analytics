@@ -18,6 +18,8 @@
     "catalog:build": "node --env-file=.env scripts/build-catalog.ts",
     "catalog:sales": "node --env-file=.env scripts/build-catalog.ts --sales",
     "sales:setup": "node --env-file=.env scripts/setup-sales.ts",
+    "sales:plan": "node --env-file-if-exists=.env scripts/sales-plan.ts",
+    "verify:values-es": "node --env-file-if-exists=.env scripts/verify-values-es.ts",
     "verify:sales-baseline": "node --env-file=.env scripts/verify-sales-baseline.mjs",
     "verify:stage1": "node --env-file=.env scripts/verify-stage1.ts",
     "verify:stage2": "node --env-file=.env scripts/verify-stage2.mjs",
@@ -29,6 +31,11 @@
     "eval:sales": "node --env-file=.env scripts/evaluate-sales.mjs",
     "eval:review": "node scripts/review-sales-failure.mjs",
     "verify:all": "node scripts/verify-all.mjs",
+    "demo:dev": "vite --config examples/sse-demo/vite.config.ts",
+    "demo:build": "vite build --config examples/sse-demo/vite.config.ts",
+    "demo:typecheck": "vue-tsc --project examples/sse-demo/tsconfig.json --noEmit",
+    "demo:test": "vitest run --config examples/sse-demo/vitest.config.ts",
+    "demo:verify": "node examples/sse-demo/mock/verify-mock.mjs",
     "test": "node --test",
     "typecheck": "tsc --project tsconfig.json"
   },
@@ -46,7 +53,14 @@
   "devDependencies": {
     "@earendil-works/pi-ai": "1.7.0",
     "@types/node": "22.19.19",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.4",
     "pgsql-ast-parser": "12.0.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.4"
   }
 }

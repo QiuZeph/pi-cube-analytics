@@ -3,6 +3,9 @@ cubes:
     public: false
     sql_table: sales.order_items
     joins:
+      - name: sales_attributes
+        relationship: many_to_one
+        sql: "{CUBE}.product_id = {sales_attributes}.product_id"
       - name: sales_orders
         relationship: many_to_one
         sql: "{CUBE}.order_id = {sales_orders}.order_id"

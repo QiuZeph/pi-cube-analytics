@@ -1,9 +1,32 @@
-# 极简 SSE 问数演示页（`examples/sse-demo`）
+# 电商问数演示页（`examples/sse-demo`，Vue 3 + Vite）
 
 > **重要声明：本目录下的 `mock/` 服务与 `mock/fixtures/*.sse` 全部为 mock 占位数据，非真实查询结果。**
-> 连接本地 mock 服务时，页面右上角会自动显示醒目的 `MOCK` 徽标（基于响应头 `X-Mock: 1`）。
+> 连接本地 mock 服务时，页面会自动显示醒目的 `Mock` 徽标（基于响应头 `X-Mock: 1`），并在「设置」内开启 Mock 专用调试入口；连接真实后端时隐藏所有 Mock 标识与调试入口。
 
-本演示页严格遵循接口契约 v1.1（向前兼容 v1.0），前端静态目录 `public/` 仅包含 `index.html`、`app.js`、`style.css` 三个原生文件（无构建步骤、无 npm 依赖、无外部图表库或 CDN、原生 SVG DOM 绘图、所有接口使用相对路径 `/api/...`），可直接由真实服务端 `GET /demo/*` 同源托管，或通过本地 mock 服务独立运行。
+本前端严格遵循接口契约 v1.1（向前兼容 v1.0）及 Pi `host-events` 真实事件规范，源码位于 `examples/sse-demo/src/`（Vue 3 Composition API + TypeScript + 单文件组件 + 原生 SVG 绘图，无外部图表库或 CDN，无浏览器持久化存储）。
+
+经 Vite 构建后，输出目录 `public/` 严格仅包含 `index.html`、`app.js`、`style.css` 三个确定性本地静态文件（相对路径 `./app.js` / `./style.css`、无内联脚本与动态 `eval`/`new Function`，兼容严苛 CSP 与静态资源白名单），可直接由真实服务端 `GET /demo/*` 或本地 Mock 服务同源托管，默认入口即新版 Vue 3 应用。
+
+## 构建、开发与验证命令
+
+在仓库根目录执行（需 Node.js >= 22.19.0）：
+
+```bash
+# 构建静态产物至 examples/sse-demo/public/（index.html + app.js + style.css）
+npm run demo:build
+
+# 前端 Vue 3 / TypeScript 类型检查
+npm run demo:typecheck
+
+# 运行前端离线单测与组件测试（Vitest + @vue/test-utils + happy-dom）
+npm run demo:test
+
+# 运行 Mock 契约、静态白名单与禁用词校验
+npm run demo:verify
+
+# 本地开发模式（需同时运行 mock 或真实服务；默认代理 /api /health /auth 至 127.0.0.1:3299）
+npm run demo:dev
+```
 
 ## 快速启动（无需 Docker）
 
@@ -36,6 +59,7 @@ node examples/sse-demo/mock/mock-server.mjs
 | `result-table-truncated.sse` | `按商品查看上月销售额排行`（含 `商品`/`截断`/`明细`/`排行`） | 柱状图 `chartHint`（推荐视图 + `柱状图`/`折线图`/`表格` 切换）、`truncated: true` 顶部警示、`null` 显示为 `—`、`productLabel` 展示 |
 | `result-trend-line.sse` | `按月查看销售额趋势`（含 `趋势`/`trend`/`按月`） | 折线图 `chartHint`（推荐视图、面积渐变填充、时间戳横轴格式化为 `YYYY-MM`、悬浮提示保留完整信息与原值字符串） |
 | 动态折扣率示例 | `按区域查看 2026 年 10 月折扣率`（含 `折扣率`/`优惠率`/`discount`） | 柱状图 `chartHint`、`%` 单位原值展示、除零 `null` 值安全跳过/显示 `—` |
+| `result-lowest-region.sse` | `找出上月销售总额最低的区域并看其商品排名` | 最低区域与商品排名，依赖 lowest_region |
 | `result-two-step.sse` | `找出销售额最高的区域并看其商品排名`（含 `两步` 或 `最高`+`区域`/`排名`） | `steps` 两步计划回执（区域定位 + 商品排名依赖关系） |
 | `clarification-metric.sse` | `按月查看今年各月收入`（含 `澄清`/`收入`） | 渲染可点击澄清选项按钮；点击任一选项以其 `label` 续问并在第二轮返回月度折线图结果 |
 | `error-timeout.sse` | `测试查询超时`（含 `超时`/`timeout`） | `QUERY_TIMEOUT` 错误条、调试灰字 `stage`/`cause`、`retryable: true` 触发「重试」按钮 |

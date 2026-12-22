@@ -47,7 +47,13 @@ export function createPiMcpClient(createApp: () => Analytics) {
     }
   }
 
-  async function call(name: string, args: Record<string, unknown>, signal: AbortSignal, requestId?: string) {
+  async function call(
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+    requestId?: string,
+    extraMeta?: { planId?: string; regionIds?: readonly string[] },
+  ) {
     signal.throwIfAborted();
     connection ??= connect().catch((error) => {
       connection = undefined;
@@ -55,8 +61,13 @@ export function createPiMcpClient(createApp: () => Analytics) {
     });
     const client = await connection;
     signal.throwIfAborted();
+    const meta: Record<string, unknown> = {
+      ...(requestId ? { "analytics/requestId": requestId } : {}),
+      ...(extraMeta?.planId ? { "analytics/planId": extraMeta.planId } : {}),
+      ...(extraMeta?.regionIds?.length ? { "analytics/regionIds": [...extraMeta.regionIds] } : {}),
+    };
     const result = await client.callTool({
-      name, arguments: args, ...(requestId ? { _meta: { "analytics/requestId": requestId } } : {}),
+      name, arguments: args, ...(Object.keys(meta).length ? { _meta: meta } : {}),
     }, undefined, { signal });
     return result.structuredContent;
   }
@@ -71,14 +82,16 @@ export function createPiMcpClient(createApp: () => Analytics) {
     }
   };
 
-  const execute: AnalyticsData["execute"] = async (state, { requestId, signal }) => {
+  const execute: AnalyticsData["execute"] = async (state, { requestId, signal, planId }) => {
     let response: unknown;
     try {
-      const { metric, groupBy, time, region, productId, granularity, sort, limit } = state;
+      const { metric, groupBy, time, region, regionIds, productId, brand, category, granularity, sort, limit } = state;
       response = await call("cube_query", {
         metric, groupBy, time, limit, sort: sort ?? null,
-        ...(productId ? { productId } : {}), ...(region ? { region } : {}), ...(granularity ? { granularity } : {}),
-      }, signal, requestId);
+        ...(productId ? { productId } : {}), ...(region ? { region } : {}),
+        ...(brand ? { brand } : {}), ...(category ? { category } : {}),
+        ...(granularity ? { granularity } : {}),
+      }, signal, requestId, { planId, regionIds });
     } catch {
       if (signal.aborted) throw new QueryAborted(requestId, "unconfirmed");
       throw new QueryError(unavailable.code, unavailable.message);

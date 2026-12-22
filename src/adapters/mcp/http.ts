@@ -124,7 +124,7 @@ export function createMcpHttpServer({ auth, createApp, publicOrigin, readiness, 
     }
     if (request.url !== "/mcp") return fail(response, 404, "MCP 路径不存在。");
     const identity = await auth.authenticate(request);
-    if (!identity) {
+    if (!identity || identity.isActive?.() === false) {
       const invalid = oauth && request.headers.authorization !== undefined ? ', error="invalid_token"' : "";
       response.setHeader("WWW-Authenticate", bearerChallenge + invalid);
       return fail(response, 401, "需要有效的 MCP 调用令牌。");

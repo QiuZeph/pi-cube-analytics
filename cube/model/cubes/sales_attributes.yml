@@ -1,0 +1,15 @@
+cubes:
+  - name: sales_attributes
+    public: false
+    sql_table: sales.product_attributes
+    dimensions:
+      - name: product_id
+        sql: product_id
+        type: string
+        primary_key: true
+      - name: brand
+        sql: brand
+        type: string
+      - name: category
+        sql: category
+        type: string

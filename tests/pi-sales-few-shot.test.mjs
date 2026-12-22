@@ -36,6 +36,10 @@ async function setup(t, identity = { subject: "test", regions: ["east", "north"]
     if (url.endsWith("/meta")) return Response.json({ cubes });
     assert.ok(url.endsWith("/load"));
     queries.push(JSON.parse(options.body).query);
+    if (queries.at(-1).dimensions?.includes("sales_gross.region_id")) {
+      return Response.json({ data: [{ "sales_gross.region_id": "east", "sales_gross.region_name": "华东",
+        "sales_gross.gross_revenue": "305" }] });
+    }
     return Response.json({ data: [{ "sales_gross.gross_revenue": "305" }] });
   });
   const emit = async (type, event) => {
@@ -228,4 +232,24 @@ test("a release digest change after selection discards stale examples and compat
   assert.ok(compatTrace.fewShotRecalledIds.length > 0);
   assert.equal(compatTrace.selection.fewShotDecision, "incompatible");
   assert.deepEqual(compatTrace.fewShotIds, []);
+});
+
+test("Pi 区域计划向 Cube 传递最高区域并跟踪步骤依赖", async t => {
+  const session = await setup(t);
+  await session.start("2026年10月销售额最高的区域中销售额最低的三种商品");
+  const result = await session.query({ plan: {
+    kind: "region_products", metric: "gross_revenue", time: { month: "2026-10" }, limit: 3,
+    selectRegion: { direction: "desc" }, rankProducts: { direction: "asc", regionFrom: "selectRegion.id" },
+  } });
+  await session.settle();
+  assert.equal(result.kind, "result");
+  assert.equal(session.queries.length, 2);
+  const [first, second] = session.queries;
+  assert.equal(first.order["sales_gross.gross_revenue"], "desc");
+  assert.equal(second.order["sales_gross.gross_revenue"], "asc");
+  assert.ok(second.filters.some(filter => filter.member === "sales_gross.region_id"
+    && filter.values.length === 1 && filter.values[0] === "east"));
+  assert.equal(result.steps[1].dependsOn, "top_region");
+  const trace = await session.trace();
+  assert.deepEqual(trace.queries.map(q => q.step), ["top_region", "product_ranking"]);
 });

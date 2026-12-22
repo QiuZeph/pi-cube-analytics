@@ -115,7 +115,8 @@ async function readQuestion(request: IncomingMessage) {
 }
 
 function sameAccess(left: AnalyticsIdentity, right: AnalyticsIdentity) {
-  return left.subject === right.subject
+  return (left.tenantId ?? "default") === (right.tenantId ?? "default") && !!left.maskProductNames === !!right.maskProductNames
+    && left.subject === right.subject
     && left.regions.length === right.regions.length && left.regions.every((region) => right.regions.includes(region))
     && left.accessTags.length === right.accessTags.length && left.accessTags.every((tag) => right.accessTags.includes(tag));
 }
@@ -226,18 +227,24 @@ export function createAnalyticsServer({
       const principal = await auth.authenticate(request);
       if (!principal || principal.isActive?.() === false) throw new HttpError(401, "请先提供有效的登录凭据。");
       const identity: AnalyticsIdentity = {
+        ...(principal.tenantId ? { tenantId: principal.tenantId } : {}),
+        ...(principal.maskProductNames ? { maskProductNames: true } : {}),
+        ...(principal.isActive ? { isActive: principal.isActive } : {}),
         subject: principal.subject, regions: [...principal.regions], accessTags: [...principal.accessTags],
       };
+      const principalKey = JSON.stringify([identity.tenantId ?? "default", identity.subject]);
       if (url.pathname === "/api/sessions" && request.method === "POST") {
-        const subjectCreating = creatingBySubject.get(identity.subject) ?? 0;
-        const subjectSessions = [...sessions.values()].filter((entry) => entry.identity.subject === identity.subject).length;
+        const subjectCreating = creatingBySubject.get(principalKey) ?? 0;
+        const subjectSessions = [...sessions.values()].filter((entry) =>
+          (entry.identity.tenantId ?? "default") === (identity.tenantId ?? "default")
+          && entry.identity.subject === identity.subject).length;
         if (subjectSessions + subjectCreating >= maxSessionsPerSubject) {
           throw new HttpError(429, "当前身份的问数会话已达到上限，请关闭或等待空闲会话回收。");
         }
         if (sessions.size + creating >= maxSessions) throw new HttpError(503, "问数服务当前会话已满，请稍后重试。");
         const sessionId = randomUUID();
         creating++;
-        increment(creatingBySubject, identity.subject, 1);
+        increment(creatingBySubject, principalKey, 1);
         increment(creatingByAuthSession, principal.authSessionId, 1);
         try {
           const session = await createSession(identity, sessionId);
@@ -256,7 +263,7 @@ export function createAnalyticsServer({
           json(response, 201, { sessionId });
         } finally {
           creating--;
-          increment(creatingBySubject, identity.subject, -1);
+          increment(creatingBySubject, principalKey, -1);
           increment(creatingByAuthSession, principal.authSessionId, -1);
           if ((creatingByAuthSession.get(principal.authSessionId) ?? 0) === 0) revokedAuthSessions.delete(principal.authSessionId);
         }

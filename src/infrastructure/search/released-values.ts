@@ -24,7 +24,7 @@ export async function loadReleasedSearch(readMetadata: () => Promise<unknown>, o
   if (url && !artifact) throw new Error("当前目录没有可用的 Elasticsearch 索引");
   if (milvus && !release.indexes.milvus.receipt) throw new Error("当前目录没有可用的 Milvus 索引");
   const client = url ? connectElasticsearch(url, process.env.CATALOG_ELASTICSEARCH_API_KEY) : undefined;
-  const lookupValues = client && artifact ? async (kind: "product" | "region", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => {
+  const lookupValues = client && artifact ? async (kind: "product" | "region" | "brand" | "category", term: string, allowed: readonly string[] | undefined, signal: AbortSignal) => {
     try {
       return await searchValues(client, artifact, release.snapshot.values, kind, term, allowed, signal);
     } catch {

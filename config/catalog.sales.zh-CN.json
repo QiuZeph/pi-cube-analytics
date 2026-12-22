@@ -7,8 +7,8 @@
       "member": "sales_gross.gross_revenue",
       "aliases": ["销售总额", "销售额", "收入", "营收"],
       "unit": "CNY",
-      "allowedGroupBy": ["product", "region", "order_date"],
-      "allowedFilters": ["region", "product", "order_date"],
+      "allowedGroupBy": ["product", "region", "order_date", "brand", "category"],
+      "allowedFilters": ["region", "product", "order_date", "brand", "category"],
       "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     },
@@ -18,8 +18,8 @@
       "member": "sales_net.net_revenue",
       "aliases": ["净收入", "净销售额", "收入"],
       "unit": "CNY",
-      "allowedGroupBy": ["product", "region", "order_date"],
-      "allowedFilters": ["region", "product", "order_date"],
+      "allowedGroupBy": ["product", "region", "order_date", "brand", "category"],
+      "allowedFilters": ["region", "product", "order_date", "brand", "category"],
       "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     },
@@ -29,13 +29,15 @@
       "member": "sales_discount.discount_rate",
       "aliases": ["折扣率", "平均折扣率", "优惠率", "让利率"],
       "unit": "%",
-      "allowedGroupBy": ["product", "region", "order_date"],
-      "allowedFilters": ["region", "product", "order_date"],
+      "allowedGroupBy": ["product", "region", "order_date", "brand", "category"],
+      "allowedFilters": ["region", "product", "order_date", "brand", "category"],
       "requiredFilters": ["order_date"],
       "accessTags": ["sales"]
     }
   ],
   "dimensions": [
+    {"id": "brand", "title": "品牌", "aliases": ["品牌", "商品品牌"], "groupMembers": ["brand"], "filterMember": "brand", "members": [{"member": "brand", "type": "string"}], "granularities": [], "values": [{"id": "云杉", "label": "云杉", "aliases": []}, {"id": "星河", "label": "星河", "aliases": []}]},
+    {"id": "category", "title": "品类", "aliases": ["品类", "类别"], "groupMembers": ["category"], "filterMember": "category", "members": [{"member": "category", "type": "string"}], "granularities": [], "values": [{"id": "输入设备", "label": "输入设备", "aliases": []}, {"id": "显示设备", "label": "显示设备", "aliases": []}, {"id": "音视频", "label": "音视频", "aliases": []}, {"id": "配件", "label": "配件", "aliases": []}]},
     {
       "id": "order_date",
       "title": "下单时间",

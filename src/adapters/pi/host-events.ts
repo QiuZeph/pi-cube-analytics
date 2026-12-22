@@ -94,7 +94,7 @@ export function degradedProgress({ stage, cause }: Degradation): HostEvent {
 function scopeOf(state: QueryState) {
   const { metric, groupBy, customer, region, productId, time, granularity, sort, limit } = state;
   return {
-    metric, groupBy: [...groupBy], customer, region, ...(productId ? { productId } : {}),
+    metric, groupBy: [...groupBy], customer, region, ...(state.brand ? {brand:state.brand} : {}), ...(state.category ? {category:state.category} : {}), ...(productId ? { productId } : {}),
     time: time && { start: time.start, endExclusive: time.endExclusive }, granularity,
     sort: sort && { field: sort.field, direction: sort.direction }, limit,
   };
@@ -102,6 +102,10 @@ function scopeOf(state: QueryState) {
 
 function stepsOf(result: Result) {
   return result.steps?.map((step) => {
+    if (step.id.startsWith("sq_")) {
+      return {id:step.id, requestId:step.requestId, dependsOn:step.dependsOn, metric:step.state.metric,
+        groupBy:step.state.groupBy, rowCount:step.rows.length};
+    }
     if (step.id === "product_ranking") {
       return { id: step.id, requestId: step.requestId, dependsOn: step.dependsOn };
     }
@@ -159,7 +163,9 @@ function inferChartHint({ columns, rows, metric, state }: Result): ChartHint {
     return { type: "line", xKey: "order_date", ...series };
   }
   if (rows.length <= 20) {
-    const xKey = ["product.name", "region.name", "customer.name"].find(key => keys.includes(key))
+    const productMasked = keys.includes("product.id") && rows.every(row => row["product.name"] === "已脱敏");
+    const preferred = productMasked ? ["product.id", "region.name", "customer.name"] : ["product.name", "region.name", "customer.name"];
+    const xKey = preferred.find(key => keys.includes(key))
       ?? keys.find(key => key !== metric.id);
     if (xKey) return { type: "bar", xKey, ...series };
   }

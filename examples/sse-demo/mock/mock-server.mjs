@@ -225,6 +225,40 @@ function buildDiscountRateFrames() {
   ];
 }
 
+function buildInterruptedErrorFrames() {
+  return [
+    makeEventFrame('progress', {
+      stage: 'plan',
+      message: '正在处理问数请求。',
+    }),
+    makeEventFrame('progress', {
+      stage: 'execute',
+      message: '正在处理查询条件与数据。',
+    }),
+    makeEventFrame('error', {
+      code: 'QUERY_FAILED',
+      message: '本轮模型输出达到长度上限被截断，未能正常完成，请重试。（mock 占位中断）',
+      stage: 'plan',
+      cause: 'model_length',
+      retryable: true,
+      incomplete: true,
+      audit: {
+        requestId: 'mock-req-interrupted-20261222-010',
+        catalogVersion: 'mock-v2026.12.0',
+        steps: [
+          { id: 'lowest_region', requestId: 'mock-req-step1-010a' },
+          {
+            id: 'product_ranking',
+            requestId: 'mock-req-interrupted-20261222-010',
+            dependsOn: 'lowest_region',
+          },
+        ],
+      },
+    }),
+    makeEventFrame('done', {}),
+  ];
+}
+
 function buildQueryConfirmClarificationFrames() {
   return [
     makeEventFrame('progress', {
@@ -293,6 +327,10 @@ function selectResponsePlan(session, question) {
   }
 
   // 3. Keyword routing to 6+1 fixtures
+  if (trimmed.includes('模拟中断') || lower.includes('incomplete')) {
+    return { frames: buildInterruptedErrorFrames(), delayMs: FRAME_DELAY_MS, dropMidStream: false };
+  }
+
   if (trimmed.includes('超时') || lower.includes('timeout') || lower.includes('error')) {
     return { frames: loadFixtureFrames('error-timeout.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
@@ -331,9 +369,11 @@ function selectResponsePlan(session, question) {
   if (
     trimmed.includes('两步') ||
     lower.includes('two-step') ||
-    (trimmed.includes('最高') && (trimmed.includes('区域') || trimmed.includes('排名')))
+    ((trimmed.includes('最高') || trimmed.includes('最低')) &&
+      (trimmed.includes('区域') || trimmed.includes('排名')))
   ) {
-    return { frames: loadFixtureFrames('result-two-step.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
+    const fixture = trimmed.includes('最低') ? 'result-lowest-region.sse' : 'result-two-step.sse';
+    return { frames: loadFixtureFrames(fixture), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
 
   if (

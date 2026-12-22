@@ -15,6 +15,9 @@ services:
       - mysql-data:/var/lib/mysql
       - ../db/mysql/002-business.sql:/docker-entrypoint-initdb.d/002-business.sql:ro
       - ../db/mysql/004-sales-release.sql:/docker-entrypoint-initdb.d/004-sales-release.sql:ro
+      - ../db/mysql/005-attributes.sql:/docker-entrypoint-initdb.d/005-attributes.sql:ro
+      - ../db/mysql/006-demo-attributes.sql:/docker-entrypoint-initdb.d/006-demo-attributes.sql:ro
+      - ../db/mysql/007-tenant.sql:/docker-entrypoint-initdb.d/007-tenant.sql:ro
       - ../db/mysql/003-demo.sql:/docker-entrypoint-initdb.d/003-demo.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
@@ -33,12 +36,15 @@ services:
       CUBEJS_DB_NAME: sales
       CUBEJS_DB_USER: analytics_reader
       CUBEJS_DB_PASS: ${MYSQL_READER_PASSWORD:?Set MYSQL_READER_PASSWORD in .env}
+      SALES_PLAN_SCAN_BUDGET: "${SALES_PLAN_SCAN_BUDGET:-2000000}"
+      SALES_SCAN_BUDGET: "${SALES_SCAN_BUDGET:-1000000}"
       CUBEJS_DB_QUERY_TIMEOUT: "10"
       CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET in .env}
     ports:
       - "127.0.0.1:${CUBE_PORT:-4000}:4000"
     volumes:
       - ../cube/model:/cube/conf/model:ro
+      - ../cube/cost-guard.cjs:/cube/conf/cost-guard.cjs:ro
       - ../cube/cube.js:/cube/conf/cube.js:ro
       - ../config/catalog.sales.zh-CN.json:/cube/conf/catalog.sales.zh-CN.json:ro
     depends_on:
