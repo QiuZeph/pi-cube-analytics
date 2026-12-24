@@ -35,9 +35,9 @@ const emit = defineEmits<{
           v-if="isMock"
           id="sidebar-mock-badge"
           class="mock-pill"
-          title="当前连接本地 Mock 演示服务，返回数据为占位演示结果"
+          title="演示模式 · 预置数据，结果仅用于展示"
         >
-          Mock
+          演示数据
         </span>
       </div>
 

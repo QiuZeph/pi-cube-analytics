@@ -2,13 +2,13 @@ event: progress
 data: {"type":"progress","stage":"plan","message":"正在处理问数请求。"}
 
 event: progress
-data: {"type":"progress","stage":"retrieve","degraded":true,"message":"语义检索暂不可用，已降级为关键词目录匹配继续执行。（mock 占位降级）"}
+data: {"type":"progress","stage":"retrieve","degraded":true,"message":"语义检索暂不可用，已降级为关键词目录匹配继续执行。"}
 
 event: progress
 data: {"type":"progress","stage":"execute","message":"正在处理查询条件与数据。"}
 
 event: result
-data: {"type":"result","message":"已返回近 3 个月销售额趋势（查询期间触发检索降级但已完成）。（mock 占位数据，非真实查询结果）","columns":[{"key":"month","title":"月份"},{"key":"sales_amount","title":"销售额（元）"},{"key":"order_count","title":"订单数"}],"rows":[{"month":"2026-09","sales_amount":"1104280.00","order_count":1086},{"month":"2026-10","sales_amount":"1198430.25","order_count":1152},{"month":"2026-11","sales_amount":"1284560.50","order_count":1221}],"metric":{"id":"sales_amount","title":"销售额（含税）","definition":"按自然月聚合的已完成订单含税成交总额。（mock 占位口径）","unit":"元"},"time":{"start":"2026-09-01","endExclusive":"2026-12-01"},"scope":{"metric":"sales_amount","groupBy":["month"],"time":{"start":"2026-09-01","endExclusive":"2026-12-01"},"granularity":"month","sort":{"field":"month","direction":"asc"},"limit":100},"requestId":"mock-req-degraded-20261204-006","catalogVersion":"mock-v2026.11.0","timezone":"Asia/Shanghai","regionLabel":"全部区域","truncated":false,"cubeQuery":{"measures":["Sales.totalAmount","Sales.orderCount"],"timeDimensions":[{"dimension":"Sales.orderDate","granularity":"month","dateRange":["2026-09-01","2026-11-30"]}],"order":{"Sales.orderDate":"asc"},"limit":100}}
+data: {"type":"result","message":"已返回近 3 个月销售额趋势（查询期间触发检索降级但已完成）。","columns":[{"key":"month","title":"月份"},{"key":"sales_amount","title":"销售额（元）"},{"key":"order_count","title":"订单数"}],"rows":[{"month":"2026-09","sales_amount":"1104280.00","order_count":1086},{"month":"2026-10","sales_amount":"1198430.25","order_count":1152},{"month":"2026-11","sales_amount":"1284560.50","order_count":1221}],"metric":{"id":"sales_amount","title":"销售额（含税）","definition":"按自然月聚合的已完成订单含税成交总额。","unit":"元"},"time":{"start":"2026-09-01","endExclusive":"2026-12-01"},"scope":{"metric":"sales_amount","groupBy":["month"],"time":{"start":"2026-09-01","endExclusive":"2026-12-01"},"granularity":"month","sort":{"field":"month","direction":"asc"},"limit":100},"requestId":"mock-req-degraded-20261204-006","catalogVersion":"mock-v2026.11.0","timezone":"Asia/Shanghai","regionLabel":"全部区域","truncated":false,"cubeQuery":{"measures":["Sales.totalAmount","Sales.orderCount"],"timeDimensions":[{"dimension":"Sales.orderDate","granularity":"month","dateRange":["2026-09-01","2026-11-30"]}],"order":{"Sales.orderDate":"asc"},"limit":100}}
 
 event: done
 data: {"type":"done"}

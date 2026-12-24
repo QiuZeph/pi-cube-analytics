@@ -26,7 +26,13 @@ export const MOCK_SUGGESTED_QUESTIONS: readonly string[] = [
   '按商品查看上月销售额排行',
   '按区域查看 2026 年 10 月折扣率',
   '找出销售额最高的区域并看其商品排名',
-  '按月查看今年各月收入',
+  '按月查看近三个月收入',
+  '各区域销售额对比',
+  '上月品类销售排行',
+  '上月品牌销售排行',
+  '近三个月毛利额趋势',
+  '查看上月净收入',
+  '找出上月销售额最低的区域并看其商品排名',
 ];
 
 export interface MockDebugScenario {
@@ -68,7 +74,12 @@ export function pickFollowupSuggestions(
   const metricId = evt.metric?.id ? String(evt.metric.id) : '';
   const prioritized: string[] = [];
 
-  if (metricId === 'discount_rate') {
+  if (serviceMode === 'mock') {
+    // Rotate through the full catalogue instead of bouncing between the first two prompts.
+    const pickedMetric = /^[123]$/.test(current) || current === evt.metric?.title;
+    const start = (pickedMetric ? pool.indexOf('按月查看近三个月收入') : pool.indexOf(current)) + 1;
+    prioritized.push(...pool.slice(start), ...pool.slice(0, start));
+  } else if (metricId === 'discount_rate') {
     prioritized.push(pool[1], pool[2], pool[0]);
   } else if (metricId === 'net_revenue') {
     prioritized.push(pool[2], pool[3], pool[4]);

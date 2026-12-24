@@ -86,7 +86,7 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
     return statusKind.value === 'auth' ? '需要登录认证' : '未建连';
   });
   const serviceModeLabel = computed(() => {
-    if (serviceMode.value === 'mock') return '本地 Mock 演示（占位数据）';
+    if (serviceMode.value === 'mock') return '演示模式 · 预置数据';
     if (serviceMode.value === 'live') return '实时分析服务';
     return '检测中…';
   });
@@ -154,7 +154,14 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
     }
   }
 
-  async function createSession({ silentNotice = false } = {}): Promise<boolean> {
+  let connecting: Promise<boolean> | undefined;
+
+  function createSession(options: { silentNotice?: boolean } = {}): Promise<boolean> {
+    connecting ??= openSession(options).finally(() => { connecting = undefined; });
+    return connecting;
+  }
+
+  async function openSession({ silentNotice = false } = {}): Promise<boolean> {
     setSessionStatus('init', '连接中…');
     try {
       const res = await fetchFn('/api/sessions', {
@@ -170,7 +177,7 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
         }
         sessionId.value = data.sessionId;
         lastTurnWasUserCancelled = false;
-        setSessionStatus('ready', isMock.value ? 'Mock 已就绪' : '已连接');
+        setSessionStatus('ready', isMock.value ? '演示已就绪' : '已连接');
         if (!silentNotice) {
           clearNotice();
         }
@@ -638,8 +645,12 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
     inputError.value = '';
 
     if (!sessionId.value) {
+      streaming.value = true;
       const created = await createSession({ silentNotice: true });
-      if (!created) return false;
+      if (!created) {
+        streaming.value = false;
+        return false;
+      }
     }
 
     const turn = createTurn(validation.question);
@@ -687,7 +698,7 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
       abortController = null;
       streaming.value = false;
       if (sessionId.value) {
-        setSessionStatus('ready', isMock.value ? 'Mock 已就绪' : '已连接');
+        setSessionStatus('ready', isMock.value ? '演示已就绪' : '已连接');
       }
     }
   }
@@ -705,10 +716,9 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
   ): Promise<void> {
     if (streaming.value) return;
     const target = turns.value.find((t) => t.id === turnId);
-    if (target) {
-      target.pickedClarificationKey = optionKey;
-    }
-    await submitQuestion(replyText);
+    if (!target || target !== turns.value.at(-1) || target.pickedClarificationKey) return;
+    target.pickedClarificationKey = optionKey;
+    if (!(await submitQuestion(replyText))) target.pickedClarificationKey = null;
   }
 
   function flashTurn(turnId: number) {
@@ -736,8 +746,7 @@ export function useAnalyticsSession(options: AnalyticsSessionOptions = {}) {
   }
 
   async function bootstrap(): Promise<void> {
-    await probeHealth();
-    await createSession();
+    await Promise.all([probeHealth(), createSession()]);
   }
 
   return {

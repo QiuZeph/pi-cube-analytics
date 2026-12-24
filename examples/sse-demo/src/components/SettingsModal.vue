@@ -172,10 +172,10 @@ function onBackdropClick(event: MouseEvent) {
         <!-- Strictly rendered only when X-Mock: 1 is detected -->
         <div v-if="isMock" id="mock-debug-section" class="settings-section">
           <div class="settings-section-head">
-            <span class="settings-section-title">演示调试入口</span>
-            <span class="mock-pill mock-pill-xs">Mock 专用</span>
+            <span class="settings-section-title">更多演示场景</span>
+            <span class="mock-pill mock-pill-xs">演示模式</span>
           </div>
-          <p class="settings-hint">点击触发对应演示场景（占位数据），用于验证异常与兼容路径。</p>
+          <p class="settings-hint">选择一个场景，体验查询超时、取消或恢复等操作。</p>
           <div id="mock-debug-list" class="mock-debug-grid">
             <button
               v-for="item in MOCK_DEBUG_SCENARIOS"

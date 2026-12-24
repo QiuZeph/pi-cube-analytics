@@ -39,14 +39,15 @@ function isFeedNearBottom(): boolean {
 }
 
 function scrollFeedToBottom(force = false) {
+  // Measure before Vue inserts a tall chart, while the reader is still at the bottom.
+  if (!force && !isFeedNearBottom()) return;
   void nextTick(() => {
     const scroller = feedScrollRef.value;
     if (!scroller) return;
-    if (!force && !isFeedNearBottom()) return;
     if (typeof scroller.scrollTo === 'function') {
       scroller.scrollTo({
         top: scroller.scrollHeight,
-        behavior: force ? 'smooth' : 'auto',
+        behavior: 'auto',
       });
     } else {
       scroller.scrollTop = scroller.scrollHeight;
@@ -85,6 +86,12 @@ async function handleSubmitQuestion(rawText: string) {
   if (accepted && (clearDraftAfter || trimmed === draftQuestion.value.trim())) {
     draftQuestion.value = '';
   }
+  await nextTick();
+  composerRef.value?.focusEnd();
+}
+
+async function handleChoice(turnId: number, key: string, reply: string) {
+  await session.pickClarificationOption(turnId, key, reply);
   await nextTick();
   composerRef.value?.focusEnd();
 }
@@ -205,9 +212,9 @@ onBeforeUnmount(() => {
           v-if="session.isMock.value"
           id="floating-mock-badge"
           class="mock-pill"
-          title="当前连接本地 Mock 演示服务，返回数据为占位演示结果"
+          title="演示模式 · 预置数据，结果仅用于展示"
         >
-          Mock
+          演示数据
         </span>
       </div>
 
@@ -222,11 +229,12 @@ onBeforeUnmount(() => {
               :key="turn.id"
               :ref="(el) => setTurnEl(turn.id, el)"
               :turn="turn"
+              :latest="turn === session.turns.value.at(-1)"
               :service-mode="session.serviceMode.value"
               :streaming="session.streaming.value"
               @toggle-progress="turn.progressOpen = $event"
               @fill-question="handleFillQuestion"
-              @pick-clarification="(key, reply) => session.pickClarificationOption(turn.id, key, reply)"
+              @pick-clarification="(key, reply) => handleChoice(turn.id, key, reply)"
               @focus-input="handleFocusInput"
               @retry="handleSubmitQuestion"
             />

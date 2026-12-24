@@ -73,7 +73,7 @@ function onTabKeydown(event: KeyboardEvent, idx: number) {
     <p v-if="result.message" class="result-summary">{{ result.message }}</p>
 
     <div v-if="result.truncated === true" class="truncated-alert" role="status">
-      结果已达到返回行数上限，仅展示前段记录。
+      本次仅展示前 {{ rows.length }} 条记录。你可以继续提问。
     </div>
 
     <template v-if="columns.length > 0">
@@ -151,7 +151,7 @@ function onTabKeydown(event: KeyboardEvent, idx: number) {
         :unit="result.metric?.unit"
       />
 
-      <CaliberDisclosure :result="result" />
+      <CaliberDisclosure v-if="columns.length || result.metric || result.scope" :result="result" />
 
       <!-- Strictly omitted when absent (v1.0 compatibility) -->
       <QueryJsonDisclosure

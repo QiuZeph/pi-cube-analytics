@@ -121,9 +121,9 @@ defineExpose({ focusEnd });
             v-if="isMock"
             id="composer-mock-tag"
             class="mock-pill mock-pill-xs"
-            title="本地 Mock 占位演示数据，非真实业务查询结果"
+            title="演示模式 · 预置数据，结果仅用于展示"
           >
-            Mock
+            演示数据
           </span>
         </div>
 

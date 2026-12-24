@@ -7,6 +7,7 @@ import ErrorCard from './ErrorCard.vue';
 
 defineProps<{
   turn: TurnRecord;
+  latest: boolean;
   serviceMode: ServiceMode;
   streaming: boolean;
 }>();
@@ -65,7 +66,7 @@ const emit = defineEmits<{
             v-if="turn.clarification"
             :clarification="turn.clarification"
             :picked-key="turn.pickedClarificationKey"
-            :streaming="streaming"
+            :streaming="streaming || !latest"
             @pick="(key, reply) => emit('pickClarification', key, reply)"
             @focus-input="emit('focusInput')"
           />

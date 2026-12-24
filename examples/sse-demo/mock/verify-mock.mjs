@@ -179,6 +179,9 @@ async function run() {
     assert.equal(tableEvts.at(-1).type, 'done');
     const tableRes = tableEvts.find((e) => e.type === 'result');
     assert.equal(tableRes.truncated, true);
+    assert.equal(tableRes.rows.length, 10);
+    assert.equal(tableRes.scope.limit, tableRes.rows.length);
+    assert.equal(tableRes.cubeQuery.limit, tableRes.rows.length);
     assert.ok(tableRes.rows.some((r) => r.promo_tag === null));
     assert.ok(tableRes.productLabel);
     assert.deepEqual(tableRes.chartHint, {
@@ -249,6 +252,25 @@ async function run() {
     const followupRes = followupEvts.find((e) => e.type === 'result');
     assert.ok(followupRes);
     assert.equal(followupRes.metric.id, 'net_revenue');
+
+    // Non-standard inputs should not fall back to the scalar sales result.
+    for (const [question, group] of [['各区域销售额对比', 'region'], ['类目销售排行', 'category'], ['品牌销售排行', 'brand']]) {
+      const events = await askAndParse(baseUrl, sessionId, question);
+      const result = events.find((e) => e.type === 'result');
+      assert.deepEqual(result.scope.groupBy, [group]);
+      assert.equal(result.rows.reduce((total, row) => total + Math.round(Number(row.sales_amount) * 100), 0), 128456050);
+    }
+    for (const metric of ['退货率', '转化率', '客单价', 'UV', '复购率']) {
+      const events = await askAndParse(baseUrl, sessionId, '各区域' + metric + '排行');
+      const refusal = events.find((e) => e.type === 'result');
+      assert.match(refusal.message, /Cube 语义层尚未定义/);
+      assert.deepEqual(refusal.rows, []);
+      assert.equal(events.at(-1).type, 'done');
+    }
+    await askAndParse(baseUrl, sessionId, '查看收入');
+    const switched = await askAndParse(baseUrl, sessionId, '各区域销售额对比');
+    assert.deepEqual(switched.find((e) => e.type === 'result').scope.groupBy, ['region']);
+    results.push('PASS: Sales group totals, unsupported metrics and switching away from clarification');
 
     // 3.4b field: "query" confirmation clarification
     const confirmEvts = await askAndParse(baseUrl, sessionId, '恢复查询确认');

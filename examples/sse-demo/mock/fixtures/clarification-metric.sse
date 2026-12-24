@@ -5,7 +5,7 @@ event: progress
 data: {"type":"progress","stage":"retrieve","message":"正在匹配语义目录中的指标口径。"}
 
 event: clarification
-data: {"type":"clarification","field":"metric","message":"请选择指标口径，可回复编号或名称。（mock 占位澄清，选中后将返回演示结果）","options":[{"id":"sales_amount","label":"销售额（含税）"},{"id":"net_revenue","label":"净收入（不含退货）"},{"id":"gross_profit","label":"毛利额"}],"scope":{"metric":"","groupBy":["month"],"time":{"start":"2026-01-01","endExclusive":"2026-12-01"},"granularity":"month","limit":100}}
+data: {"type":"clarification","field":"metric","message":"演示数据覆盖 9 至 11 月，请选择收入口径，可回复编号或名称。","options":[{"id":"sales_amount","label":"销售额（含税）"},{"id":"net_revenue","label":"净收入（不含退货）"},{"id":"gross_profit","label":"毛利额"}],"scope":{"metric":"","groupBy":["month"],"time":{"start":"2026-09-01","endExclusive":"2026-12-01"},"granularity":"month","limit":100}}
 
 event: done
 data: {"type":"done"}

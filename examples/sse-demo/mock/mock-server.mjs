@@ -35,8 +35,7 @@ const STATIC_WHITELIST = new Map([
 
 const UUID_RE = /^[0-9a-f-]{36}$/;
 
-/** @type {Map<string, { id: string, busy: boolean, cancelBusyUntil: number, pendingClarification: null | 'metric' | 'query', createdAt: number }>} */
-const sessions = new Map();
+const IDLE_SESSION_MS = 30 * 60 * 1000;
 
 function loadFixtureFrames(filename) {
   const fullPath = path.join(FIXTURES_DIR, filename);
@@ -53,12 +52,12 @@ function makeEventFrame(type, payload) {
   return `event: ${type}\ndata: ${data}\n\n`;
 }
 
-function buildClarificationFollowupFrames(choice) {
+function buildMetricFrames(choice) {
   const metricConfigs = {
     sales_amount: {
       id: 'sales_amount',
       title: '销售额（含税）',
-      definition: '已完成订单的含税成交总额，不含已取消与全额退款订单。（mock 占位口径）',
+      definition: '已完成订单的含税成交总额，不含已取消与全额退款订单。',
       unit: '元',
       colTitle: '销售额（元）',
       rows: [
@@ -71,7 +70,7 @@ function buildClarificationFollowupFrames(choice) {
     net_revenue: {
       id: 'net_revenue',
       title: '净收入（不含退货）',
-      definition: '扣除退货与折扣折让后的不含税净确认收入。（mock 占位口径）',
+      definition: '扣除退货与折扣折让后的不含税净确认收入。',
       unit: '元',
       colTitle: '净收入（元）',
       rows: [
@@ -84,7 +83,7 @@ function buildClarificationFollowupFrames(choice) {
     gross_profit: {
       id: 'gross_profit',
       title: '毛利额',
-      definition: '净收入减去对应商品履约与采购成本后的毛利金额。（mock 占位口径）',
+      definition: '净收入减去对应商品履约与采购成本后的毛利金额。',
       unit: '元',
       colTitle: '毛利额（元）',
       rows: [
@@ -100,14 +99,14 @@ function buildClarificationFollowupFrames(choice) {
   return [
     makeEventFrame('progress', {
       stage: 'plan',
-      message: `已确认指标口径：${cfg.title}，正在恢复查询。`,
+      message: `正在按「${cfg.title}」汇总月度数据。`,
     }),
     makeEventFrame('progress', {
       stage: 'execute',
       message: '正在处理查询条件与数据。',
     }),
     makeEventFrame('result', {
-      message: `已按「${cfg.title}」返回近 3 个月月度汇总结果。（mock 占位数据，非真实查询结果）`,
+      message: `2026 年 11 月${cfg.title}为 ${cfg.rows.at(-1).amount} 元，以下为 9 至 11 月走势。`,
       columns: [
         { key: 'month', title: '月份' },
         { key: 'amount', title: cfg.colTitle },
@@ -172,21 +171,21 @@ function buildDiscountRateFrames() {
       message: '正在处理查询条件与数据。',
     }),
     makeEventFrame('result', {
-      message: '已按区域汇总 2026 年 10 月折扣率（无销售额区域返回空值）。（mock 占位数据，非真实查询结果）',
+      message: '已按区域汇总 2026 年 10 月折扣率（无销售额区域返回空值）。',
       columns: [
         { key: 'region.name', title: '区域' },
         { key: 'discount_rate', title: '折扣率（%）' },
       ],
       rows: [
-        { 'region.name': '华东区', discount_rate: '4.92' },
         { 'region.name': '华北区', discount_rate: '6.15' },
+        { 'region.name': '华东区', discount_rate: '4.92' },
         { 'region.name': '华南区', discount_rate: '3.80' },
         { 'region.name': '西南区', discount_rate: null },
       ],
       metric: {
         id: 'discount_rate',
         title: '折扣率',
-        definition: '（销售总额 - 净收入）占销售总额的百分比；销售总额为 0 时返回空值。（mock 占位口径）',
+        definition: '（销售总额 - 净收入）占销售总额的百分比；销售总额为 0 时返回空值。',
         unit: '%',
       },
       time: { start: '2026-10-01', endExclusive: '2026-11-01' },
@@ -237,7 +236,7 @@ function buildInterruptedErrorFrames() {
     }),
     makeEventFrame('error', {
       code: 'QUERY_FAILED',
-      message: '本轮模型输出达到长度上限被截断，未能正常完成，请重试。（mock 占位中断）',
+      message: '本轮模型输出达到长度上限被截断，未能正常完成，请重试。',
       stage: 'plan',
       cause: 'model_length',
       retryable: true,
@@ -267,7 +266,7 @@ function buildQueryConfirmClarificationFrames() {
     }),
     makeEventFrame('clarification', {
       field: 'query',
-      message: '已识别到可恢复的查询条件，请确认是否执行。（mock 占位确认）',
+      message: '已识别到可恢复的查询条件，请确认是否执行。',
       options: [{ id: 'confirm', label: '确认执行' }],
       scope: {
         metric: 'sales_amount',
@@ -282,16 +281,56 @@ function buildQueryConfirmClarificationFrames() {
 
 function matchMetricChoice(text) {
   const normalized = text.trim().toLowerCase();
-  if (normalized === '1' || normalized === 'sales_amount' || normalized.includes('销售额')) {
+  if (normalized === '1' || normalized === 'sales_amount' || /^(?:销售额|销售额（含税）)$/.test(normalized)) {
     return 'sales_amount';
   }
-  if (normalized === '2' || normalized === 'net_revenue' || normalized.includes('净收入')) {
+  if (normalized === '2' || normalized === 'net_revenue' || /^(?:净收入|净收入（不含退货）)$/.test(normalized)) {
     return 'net_revenue';
   }
-  if (normalized === '3' || normalized === 'gross_profit' || normalized.includes('毛利')) {
+  if (normalized === '3' || normalized === 'gross_profit' || /^毛利额?$/.test(normalized)) {
     return 'gross_profit';
   }
   return null;
+}
+
+function guidance(message) {
+  return {
+    frames: [makeEventFrame('result', { message, columns: [], rows: [] }), makeEventFrame('done', {})],
+    delayMs: FRAME_DELAY_MS,
+  };
+}
+
+function salesRanking(key) {
+  // November totals align with the monthly summary and the two regional drill-downs.
+  const groups = {
+    region: ['区域', 'Regions.name', [['华东区', '642890.40'], ['华南区', '358120.10'], ['西南区', '183550.00'], ['华北区', '100000.00']]],
+    category: ['品类', 'Products.category', [['数码电子', '572370.00'], ['家用电器', '456520.40'], ['运动服饰', '125000.00'], ['家居家纺', '68000.00'], ['其他', '62670.10']]],
+    brand: ['品牌', 'Products.brand', [['星澜', '505370.00'], ['云栖', '456520.40'], ['行野', '125000.00'], ['木白', '68000.00'], ['音屿', '67000.00'], ['其他', '62670.10']]],
+  };
+  const [title, dimension, values] = groups[key];
+  const time = { start: '2026-11-01', endExclusive: '2026-12-01' };
+  const result = {
+    message: `2026 年 11 月按${title}统计，${values[0][0]}销售额居首，合计 ${values[0][1]} 元。`,
+    columns: [{ key, title }, { key: 'sales_amount', title: '销售额（元）' }],
+    rows: values.map(([name, sales_amount]) => ({ [key]: name, sales_amount })),
+    metric: { id: 'sales_amount', title: '销售额（含税）', definition: '已完成订单的含税成交总额。', unit: '元' },
+    time, regionLabel: '全部区域', timezone: 'Asia/Shanghai', truncated: false,
+    scope: { metric: 'sales_amount', groupBy: [key], time, sort: { field: 'sales_amount', direction: 'desc' }, limit: 100 },
+    requestId: `mock-req-${key}-202611`, catalogVersion: 'mock-v2026.11.0',
+    cubeQuery: {
+      measures: ['Sales.totalAmount'], dimensions: [dimension],
+      timeDimensions: [{ dimension: 'Sales.orderDate', dateRange: ['2026-11-01', '2026-11-30'] }],
+      order: { 'Sales.totalAmount': 'desc' }, limit: 100,
+    },
+    chartHint: { type: 'bar', xKey: key, yKey: 'sales_amount', seriesLabel: '销售额（含税）' },
+  };
+  return {
+    frames: [
+      makeEventFrame('progress', { stage: 'plan', message: '正在按' + title + '汇总销售额。' }),
+      makeEventFrame('result', result), makeEventFrame('done', {}),
+    ],
+    delayMs: FRAME_DELAY_MS,
+  };
 }
 
 function selectResponsePlan(session, question) {
@@ -303,7 +342,7 @@ function selectResponsePlan(session, question) {
     const choice = matchMetricChoice(trimmed);
     if (choice) {
       session.pendingClarification = null;
-      return { frames: buildClarificationFollowupFrames(choice), delayMs: FRAME_DELAY_MS, dropMidStream: false };
+      return { frames: buildMetricFrames(choice), delayMs: FRAME_DELAY_MS, dropMidStream: false };
     }
   } else if (session.pendingClarification === 'query') {
     if (trimmed === '确认执行' || lower === 'confirm' || trimmed === '1') {
@@ -326,7 +365,7 @@ function selectResponsePlan(session, question) {
     };
   }
 
-  // 3. Keyword routing to 6+1 fixtures
+  // Diagnostic scenarios, then business questions.
   if (trimmed.includes('模拟中断') || lower.includes('incomplete')) {
     return { frames: buildInterruptedErrorFrames(), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
@@ -343,7 +382,22 @@ function selectResponsePlan(session, question) {
     return { frames: loadFixtureFrames('result-legacy.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
 
-  if (trimmed.includes('恢复查询') || (trimmed.includes('确认') && !trimmed.includes('澄清'))) {
+  const unsupported = trimmed.match(/退货率|转化率|客单价|uv|复购率|毛利率|退款率/i);
+  if (unsupported) {
+    return guidance(`演示目录的 Cube 语义层尚未定义「${unsupported[0]}」的计算口径，无法提供可靠数值。可以改查销售额、净收入、毛利额或折扣率。`);
+  }
+  if (/毛利|净收入/.test(trimmed)) {
+    return { frames: buildMetricFrames(trimmed.includes('毛利') ? 'gross_profit' : 'net_revenue'), delayMs: FRAME_DELAY_MS };
+  }
+  if (/折扣|优惠率|discount/i.test(trimmed)) {
+    return { frames: buildDiscountRateFrames(), delayMs: FRAME_DELAY_MS };
+  }
+  if (/品牌|品类|类目/.test(trimmed)) return salesRanking(trimmed.includes('品牌') ? 'brand' : 'category');
+  if (/区域|地区/.test(trimmed) && !/最高|最低|两步|two-step/i.test(trimmed) && !trimmed.includes('收入')) {
+    return salesRanking('region');
+  }
+
+  if (trimmed.includes('恢复查询') || trimmed === '确认执行') {
     session.pendingClarification = 'query';
     return { frames: buildQueryConfirmClarificationFrames(), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
@@ -360,10 +414,6 @@ function selectResponsePlan(session, question) {
     lower.includes('monthly')
   ) {
     return { frames: loadFixtureFrames('result-trend-line.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
-  }
-
-  if (trimmed.includes('折扣率') || trimmed.includes('优惠率') || lower.includes('discount')) {
-    return { frames: buildDiscountRateFrames(), delayMs: FRAME_DELAY_MS, dropMidStream: false };
   }
 
   if (
@@ -394,7 +444,13 @@ function selectResponsePlan(session, question) {
     };
   }
 
-  return { frames: loadFixtureFrames('result-single.sse'), delayMs: FRAME_DELAY_MS, dropMidStream: false };
+  if (/销售|成交额|gmv|sales/i.test(trimmed)) {
+    return { frames: loadFixtureFrames('result-single.sse'), delayMs: FRAME_DELAY_MS };
+  }
+  if (/^(你好|您好|嗨|hi|hello|nh|在吗)[!！?？。]*$/i.test(trimmed)) {
+    return guidance('你好！这里可以探索电商演示数据。试试查看销售趋势，或从下方选择一个问题继续。');
+  }
+  return guidance('当前演示仅覆盖预置的电商分析场景。可以按商品、区域、品类或品牌查看销售额，也可以查询净收入和毛利额。');
 }
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
@@ -500,6 +556,7 @@ function handleStaticDemo(req, res, rawPathname) {
 }
 
 export function createMockServer() {
+  const sessions = new Map();
   const server = http.createServer(async (req, res) => {
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : PORT;
@@ -537,6 +594,12 @@ export function createMockServer() {
         sendJson(res, 405, { error: '不支持的请求方法。' }, { Allow: 'POST' });
         return;
       }
+      // Reclaim abandoned tabs only under pressure. Never evict an active stream.
+      if (sessions.size >= MAX_SESSIONS) {
+        for (const [id, session] of sessions) {
+          if (!session.busy && Date.now() - session.lastUsed >= IDLE_SESSION_MS) sessions.delete(id);
+        }
+      }
       if (sessions.size >= MAX_SESSIONS) {
         sendJson(res, 503, { error: '服务当前会话数已满，请稍后重试。' });
         return;
@@ -547,7 +610,7 @@ export function createMockServer() {
         busy: false,
         cancelBusyUntil: 0,
         pendingClarification: null,
-        createdAt: Date.now(),
+        lastUsed: Date.now(),
       });
       sendJson(res, 201, { sessionId: id });
       return;
@@ -653,6 +716,7 @@ export function createMockServer() {
         return;
       }
 
+      session.lastUsed = Date.now();
       const plan = selectResponsePlan(session, question);
       session.busy = true;
 
@@ -673,6 +737,7 @@ export function createMockServer() {
       const handleDisconnect = () => {
         if (completed || aborted) return;
         aborted = true;
+        session.pendingClarification = null;
         if (timer) {
           clearTimeout(timer);
           timer = null;
@@ -686,7 +751,8 @@ export function createMockServer() {
 
       let index = 0;
       const sendNext = () => {
-        if (aborted || res.destroyed) return;
+        if (aborted) return;
+        if (res.destroyed) return handleDisconnect();
 
         if (index >= plan.frames.length) {
           if (plan.dropMidStream) {
